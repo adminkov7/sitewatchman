@@ -1,6 +1,6 @@
 # SiteWatchman Pro
 
-![WordPress Plugin Version](https://img.shields.io/badge/Version-2.0.0-blue)
+![WordPress Plugin Version](https://img.shields.io/badge/Version-1.0.0-blue)
 ![PHP Version](https://img.shields.io/badge/PHP-8.0%2B-777BB4)
 ![License](https://img.shields.io/badge/License-GPLv2-green)
 
