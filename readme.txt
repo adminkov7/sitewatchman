@@ -21,7 +21,7 @@ Website administration and control of user visits.
 * Geolocation and detailed traffic statistics.
 
 == Installation ==
-1. Upload the `sitewatchman` folder to the `/wp-content/plugins/` directory.
+1. Upload the `sitewatchman-pro` folder to the `/wp-content/plugins/` directory.
 2. Activate the plugin through the 'Plugins' menu in WordPress.
 3. Go to **SiteWatchman -> Settings** to configure your security metrics and set up the console passphrase.
 
