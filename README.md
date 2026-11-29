@@ -4,7 +4,7 @@
 ![PHP Version](https://img.shields.io/badge/PHP-8.0%2B-777BB4)
 ![License](https://img.shields.io/badge/License-GPLv2-green)
 
-**SiteWatchman** is a lightweight, zero-bloat system administration, security telemetry, and traffic control suite engineered for WordPress administrators who require direct, low-level oversight of their environment.
+**SiteWatchman Pro** is a lightweight, zero-bloat system administration, security telemetry, and traffic control suite engineered for WordPress administrators who require direct, low-level oversight of their environment.
 
 ⚙️ **[Developer API Reference](https://adminkov.bcr.by/doc/swm7_doc/index.html)** | 📦 **[WordPress.org Plugin Page](https://wordpress.org/plugins/sitewatchman/)** | 🌐 **[Author Portal](https://adminkov.bcr.by/)**
 
