@@ -26,6 +26,6 @@
 
 ## Support & Author
 
-* **Author:** Oleg Klenitsky ([https://:adminkov.bcr.by](https://:adminkov.bcr.by))
+* **Author:** Oleg Klenitsky ([https://adminkov.bcr.by](https://adminkov.bcr.by))
 * **upport Portal** [https://adminkov.bcr.by/support/](https://adminkov.bcr.by/support/)
 * **Contact:** `klenitskiy.oleg@mail.ru`
