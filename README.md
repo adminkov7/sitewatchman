@@ -11,7 +11,7 @@
 ---
 ## Screenshots
 
-![Main Interface](imageg/banner-772x250.png)
+![Main Interface](images/banner-772x250.png)
 ---
 
 ## Architecture & Engineering Highlights
