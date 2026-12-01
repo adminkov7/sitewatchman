@@ -25,7 +25,7 @@
 
 ## Quick Start
 
-1. Download from [WordPress.org](https://wordpress.org) or clone this repository into your `/wp-content/plugins/sitewatchman/` directory.
+1. Download from [WordPress.org](https://wordpress.org) or clone this repository into your `/wp-content/plugins/sitewatchman-pro/` directory.
 2. Activate the plugin through the **Plugins** menu in WordPress.
 3. Access **SiteWatchman** from your WordPress Admin Dashboard.
 
