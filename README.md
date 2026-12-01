@@ -9,6 +9,10 @@
 ⚙️ **[Developer API Reference](https://adminkov.bcr.by/doc/swm7_doc/index.html)** | 📦 **[WordPress.org Plugin Page](https://wordpress.org/plugins/sitewatchman/)** | 🌐 **[Author Portal](https://adminkov.bcr.by/)**
 
 ---
+## Screenshots
+
+![Main Interface](imageg/banner-772x250.png)
+---
 
 ## Architecture & Engineering Highlights
 
