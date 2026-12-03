@@ -1,17 +1,12 @@
-# SiteWatchman Pro
+# SiteWatchman
 
-![WordPress Plugin Version](https://img.shields.io/badge/Version-1.0.0-blue)
+![WordPress Plugin Version](https://img.shields.io/badge/Version-2.0.0-blue)
 ![PHP Version](https://img.shields.io/badge/PHP-8.0%2B-777BB4)
 ![License](https://img.shields.io/badge/License-GPLv2-green)
 
-**SiteWatchman Pro** is a lightweight, zero-bloat system administration, security telemetry, and traffic control suite engineered for WordPress administrators who require direct, low-level oversight of their environment.
+**SiteWatchman** is a lightweight, zero-bloat system administration, security telemetry, and traffic control suite engineered for WordPress administrators who require direct, low-level oversight of their environment.
 
 ⚙️ **[Developer API Reference](https://adminkov.bcr.by/doc/swm7_doc/index.html)** | 📦 **[WordPress.org Plugin Page](https://wordpress.org/plugins/sitewatchman/)** | 🌐 **[Author Portal](https://adminkov.bcr.by/)**
-
----
-## Screenshots
-
-![Main Interface](images/banner-772x250.png)
 
 ---
 
@@ -25,12 +20,12 @@
 
 ## Quick Start
 
-1. Download from [WordPress.org](https://wordpress.org) or clone this repository into your `/wp-content/plugins/sitewatchman-pro/` directory.
+1. Download from [WordPress.org](https://wordpress.org) or clone this repository into your `/wp-content/plugins/sitewatchman/` directory.
 2. Activate the plugin through the **Plugins** menu in WordPress.
-3. Access **SiteWatchman Pro** from your WordPress Admin Dashboard.
+3. Access **SiteWatchman** from your WordPress Admin Dashboard.
 
 ## Support & Author
 
-* **Author:** Oleg Klenitsky ([https://adminkov.bcr.by](https://adminkov.bcr.by))
-* **Support Portal** [https://adminkov.bcr.by/support/](https://adminkov.bcr.by/support/)
+* **Author:** Oleg Klenitsky ([https://:adminkov.bcr.by](https://:adminkov.bcr.by))
+* **upport Portal** [https://adminkov.bcr.by/support/](https://adminkov.bcr.by/support/)
 * **Contact:** `klenitskiy.oleg@mail.ru`

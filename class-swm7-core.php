@@ -659,7 +659,7 @@ class Swm7_Core {
 		$ip_info .= 'IP Address: ' . sanitize_text_field( wp_unslash( $this->user_ip ) ) . "\n";
 
 		$arr     = swm7_who_is( $this->user_ip, $whois_service );
-		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : '';
+		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : implode( ', ', $arr );
 
 		$provider_lat = null;
 		$provider_lon = null;
@@ -736,7 +736,7 @@ class Swm7_Core {
 		$ip_info = 'IP Address: ' . sanitize_text_field( wp_unslash( $this->user_ip ) ) . "\n";
 
 		$arr     = swm7_who_is( $this->user_ip, $whois_service );
-		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : '';
+		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : implode( ', ', $arr );
 
 		$provider_lat = null;
 		$provider_lon = null;
@@ -882,7 +882,7 @@ class Swm7_Core {
 
 		$country = '';
 		$arr     = swm7_who_is( $this->user_ip, $whois_service );
-		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : '';
+		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : implode( ', ', $arr );
 
 		$provider_lat = null;
 		$provider_lon = null;

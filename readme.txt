@@ -26,6 +26,12 @@ Website administration and control of user visits.
 3. Go to **SiteWatchman -> Settings** to configure your security metrics and set up the console passphrase.
 
 == Screenshots ==
+1. Pop-up window: Site visitor geolocation.
+2. Pop-up window: Site visitor blacklist.
+3. Pop-up window: wp-cron tasks.
+4. Pop-up window: statistic of visits (table).
+5. Pop-up window: statistic of visits (graph).
+6. Pop-up window: WordPress console (Pro version).
 
 == Changelog ==
 
