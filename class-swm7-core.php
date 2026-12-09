@@ -1210,7 +1210,7 @@ class Swm7_Core {
 		$header_style = 'font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; position: sticky; top: 0; background: #fff; z-index: 1;';
 
 		// 3. Rendering a pseudo-table using CSS Grid
-		echo '<div class="swm-grid-table" style="display: grid; grid-template-columns: 140px 1fr; gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 300px; box-sizing: border-box; height:125px; overflow-y: auto;">';
+		echo '<div class="swm-grid-table" style="display: grid; grid-template-columns: 140px 1fr; gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 100%; box-sizing: border-box; height:125px; overflow-y: auto;">';
 
 		// Fixed pseudo-table header.
 		echo '<div style="' . esc_attr( $header_style ) . '">Item name</div>';
@@ -1300,7 +1300,7 @@ class Swm7_Core {
 			return;
 		}
 		?>
-		<div class="swm-grid-table" style="display: grid; grid-template-columns: 2fr repeat(5, 1fr); gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 300px; height: 125px; overflow-y: auto; box-sizing: border-box;">
+		<div class="swm-grid-table" style="display: grid; grid-template-columns: 2fr repeat(5, 1fr); gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 100%; height: 125px; overflow-y: auto; box-sizing: border-box;">
 
 			<div style="font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; position: sticky; top: 0; background: #fff; z-index: 1;">Date</div>
 			<div style="font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; text-align: center; position: sticky; top: 0; background: #fff; z-index: 1;" title="All visits">A</div>
@@ -1395,7 +1395,7 @@ class Swm7_Core {
 		}
 		?>
 
-		<div class="swm-grid-table" style="display: grid; grid-template-columns: 140px 1fr; gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 300px; height: 125px; overflow-y: auto; box-sizing: border-box;">
+		<div class="swm-grid-table" style="display: grid; grid-template-columns: 140px 1fr; gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 100%; height: 125px; overflow-y: auto; box-sizing: border-box;">
 
 			<div style="font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; position: sticky; top: 0; background: #fff; z-index: 1;">Date & Time</div>
 			<div style="font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; position: sticky; top: 0; background: #fff; z-index: 1;">Robot Name</div>
@@ -1463,7 +1463,7 @@ class Swm7_Core {
 			}
 		);
 		?>
-		<div class="swm-grid-table" style="display: grid; grid-template-columns: 30% 30% 40%; gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 300px; height: 125px; overflow-x: hidden; overflow-y: auto; box-sizing: border-box;">
+		<div class="swm-grid-table" style="display: grid; grid-template-columns: 30% 30% 40%; gap: 0 3px; padding: 0 5px 5px 5px; font-family: monospace; font-size: 12px; width: 100%; max-width: 100%; height: 125px; overflow-x: hidden; overflow-y: auto; box-sizing: border-box;">
 
 			<div style="font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; position: sticky; top: 0; background: #fff; z-index: 1; overflow: hidden; white-space: nowrap;">Start Date</div>
 			<div style="font-weight: bold; border-bottom: 2px solid #ddd; height: 25px; line-height: 25px; box-sizing: border-box; position: sticky; top: 0; background: #fff; z-index: 1;">End Date</div>

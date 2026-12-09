@@ -730,7 +730,7 @@ function swm7_stat( $str_head ) {
 
 				<!-- Bottom panel: Display toggles (ВОЗВРАЩЕНЫ ОРИГИНАЛЬНЫЕ РАДИО-КНОПКИ ТАБЛ/ГРАФ) -->
 				<div class="popup-footer" style="justify-content: space-between;">
-					<div class="swm-view-type-selector" style="display: inline-block; float: left;">
+					<div class="swm-view-type-selector">
 						<input class="radio swm-stat-trigger" type="radio" id="swm7_view_table" name="view_format" value="table" checked />
 						<label for="swm7_view_table" class="swm-label-stat" style="margin-right: 15px;">Table</label>
 

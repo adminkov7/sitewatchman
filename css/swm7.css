@@ -713,7 +713,14 @@ html body .wrap .level1 .level1_find .button {
 
 /* window pop-up statistic of visits*/
 .swm-stat-radios {
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
 	margin: -5px 0 5px 10px;
+}
+.swm-view-type-selector {
+	display: flex;
+	align-items: center;
 }
 .stat_th {
 	font-weight: bold;
