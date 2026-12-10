@@ -13,6 +13,32 @@
 
 ![SiteWatchman Pro Banner](images/banner.png)
 
+### Built-in Administrative Modules
+
+| Module | Key Capabilities & Safeguards |
+| :--- | :--- |
+| **System File Editors** (`wp-config.php`, `.htaccess`, `index.php`, `robots.txt`) | Direct in-admin viewing and editing with full physical path display. Passed through PHP `token_get_all()` lexical validation prior to saving to prevent syntax errors and WSOD, paired with contextual security warnings. |
+| **WP-Cron Manager** (`wp-cron tasks`) | Inspects scheduled tasks, intervals, next run timestamps, and exact source files (WordPress Core, Plugins, or Themes). Highlights orphaned tasks (`Not found`) for safe cleanup. |
+| **Local Traffic Analytics** (`statistic of visits`) | Interactive breakdown of visitors by platform, country, browser, and threat status with instant switching between charts and tables—100% self-hosted with zero external tracking scripts. |
+| **Interactive WP Console** (`WordPress console`) | Execute PHP expressions and native WordPress functions (`get_option()`, `phpinfo()`, etc.) directly from the dashboard with command history (`↑`/`↓`), `Tab` autocompletion, and built-in help (`?`). |
+
+<details>
+<summary><b>📸 Click to view module screenshots (Editors, WP-Cron, Analytics, Console)</b></summary>
+<br>
+
+| `wp-config.php` Editor | `.htaccess` Editor |
+| :---: | :---: |
+| ![wp-config.php editor](images/wp-config.png) | ![htaccess editor](images/htaccess.png) |
+
+| `wp-cron` Manager | Local Traffic Statistics |
+| :---: | :---: |
+| ![wp-cron tasks](images/wp-cron.png) | ![Statistic of visits](images/statistic.png) |
+
+#### Built-in PHP & WordPress Console
+![WordPress Console](images/wp-console.png)
+
+</details>
+
 ---
 
 ## Architecture & Engineering Highlights
@@ -32,6 +58,6 @@
 
 ## Support & Author
 
-* **Author:** Oleg Klenitsky ([https://:adminkov.bcr.by](https://:adminkov.bcr.by))
+* **Author** Oleg Klenitsky ([https://:adminkov.bcr.by](https://:adminkov.bcr.by))
 * **Support Portal** [https://adminkov.bcr.by/support/](https://adminkov.bcr.by/support/)
 * **Contact:** `klenitskiy.oleg@mail.ru`
