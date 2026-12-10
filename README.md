@@ -1,4 +1,4 @@
-# SiteWatchman
+# SiteWatchman Pro
 
 ![WordPress Plugin Version](https://img.shields.io/badge/Version-2.0.0-blue)
 ![PHP Version](https://img.shields.io/badge/PHP-8.0%2B-777BB4)
@@ -21,9 +21,9 @@
 
 ## Quick Start
 
-1. Download from [WordPress.org](https://wordpress.org) or clone this repository into your `/wp-content/plugins/sitewatchman/` directory.
+1. Download from [Sspport](https://adminkov.bcr.by/support/) or clone this repository into your `/wp-content/plugins/sitewatchman-pro/` directory.
 2. Activate the plugin through the **Plugins** menu in WordPress.
-3. Access **SiteWatchman** from your WordPress Admin Dashboard.
+3. Access **Visitors** from your WordPress Admin Dashboard.
 
 ## Support & Author
 
