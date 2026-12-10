@@ -21,12 +21,12 @@
 
 ## Quick Start
 
-1. Download from [Sspport](https://adminkov.bcr.by/support/) or clone this repository into your `/wp-content/plugins/sitewatchman-pro/` directory.
+1. Download from [Support](https://adminkov.bcr.by/support/) or clone this repository into your `/wp-content/plugins/sitewatchman-pro/` directory.
 2. Activate the plugin through the **Plugins** menu in WordPress.
 3. Access **Visitors** from your WordPress Admin Dashboard.
 
 ## Support & Author
 
 * **Author:** Oleg Klenitsky ([https://:adminkov.bcr.by](https://:adminkov.bcr.by))
-* **upport Portal** [https://adminkov.bcr.by/support/](https://adminkov.bcr.by/support/)
+* **Support Portal** [https://adminkov.bcr.by/support/](https://adminkov.bcr.by/support/)
 * **Contact:** `klenitskiy.oleg@mail.ru`
