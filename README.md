@@ -16,7 +16,7 @@
 * **Real-Time Traffic & Attack Telemetry:** Detailed logging of visitor actions, IP intelligence, and automated threat detection without external tracking scripts.
 * **Granular `wp-cron` Oversight:** Direct inspection, manual execution, and management of scheduled WordPress cron tasks right from the admin panel.
 * **Geolocation & Blacklist Enforcement:** Multi-provider IP geolocation lookup (IP-API, IPinfo, IpApi, Geobytes) paired with local access control and traffic statistics (tables and visual graphs).
-* **Built-in and secure console for executing PHP and WordPress commands.
+* **Built-in and secure console for executing PHP and WordPress commands**.
 * **Clean, Dependency-Free Core (`sitewatchman\swm7`):** Written in pure PHP 8.0+ without third-party Composer dependency chains.
 
 ## Quick Start
