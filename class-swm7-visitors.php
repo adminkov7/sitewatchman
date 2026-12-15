@@ -964,26 +964,36 @@ class Swm7_Visitors extends \WP_List_Table {
 		// Split the string by the <br> tag.
 		$arr = explode( '<br>', $raw_ip );
 
-		// We check whether the country code (index 1) was successfully extracted.
-		$country_code = ( isset( $arr[1] ) && strlen( trim( $arr[1] ) ) === 2 ) ? strtoupper( trim( $arr[1] ) ) : '';
+		$ip_address   = isset( $arr[0] ) ? $arr[0] : '';
+		$second_part  = isset( $arr[1] ) ? trim( $arr[1] ) : '';
+		$country_code = ( strlen( $second_part ) === 2 ) ? strtoupper( $second_part ) : '';
 
-		// We collect additional geodata strings (city, region), if available.
+		// Collect additional geodata strings (city, region), if available.
 		$sub_str2 = ( isset( $arr[2] ) ) ? '<br>' . $arr[2] : '';
 		$sub_str3 = ( isset( $arr[3] ) ) ? '<br>' . $arr[3] : '';
 		$sub_str4 = ( isset( $arr[4] ) ) ? '<br>' . $arr[4] : '';
 
-		// If the country code is successfully found, we generate the HTML flag tag.
-		$flag = '';
 		if ( '' !== $country_code ) {
 			$path_flag = plugins_url( '/images/flags/', __FILE__ ) . $country_code . '.gif';
 			$flag      = ' <img src="' . esc_url( $path_flag ) . '" alt="' . esc_attr( $country_code ) . '" style="vertical-align: middle; margin-left: 5px;">';
+			$str       = $ip_address . '<br>' . $country_code . $flag . $sub_str2 . $sub_str3 . $sub_str4;
+		} else {
+			// If it is not a country code, but rather a WHOIS status/error (or if it is empty), we output it as is.
+			$str = $ip_address . ( '' !== $second_part ? '<br>' . $second_part : '' ) . $sub_str2 . $sub_str3 . $sub_str4;
 		}
 
-		// We are assembling the final row for output in the WP_List_Table.
-		$ip_address = isset( $arr[0] ) ? $arr[0] : '';
-		$str        = $ip_address . '<br>' . $country_code . $flag . $sub_str2 . $sub_str3 . $sub_str4;
-
-		return $str;
+		return wp_kses(
+			$str,
+			array(
+				'br'   => array(),
+				'span' => array( 'style' => true ),
+				'img'  => array(
+					'src'   => true,
+					'alt'   => true,
+					'style' => true,
+				),
+			)
+		);
 	}
 
 	/**

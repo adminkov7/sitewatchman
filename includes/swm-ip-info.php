@@ -58,6 +58,7 @@ function swm7_who_is( $ip_or_dns, $who_is ) {
 			);
 		}
 	}
+
 	if ( 'none' === $who_is ) {
 		return array( 'failed' => 'WHO-IS service: None' );
 	}
@@ -87,8 +88,12 @@ function swm7_who_is( $ip_or_dns, $who_is ) {
 			break;
 	}
 
-	if ( is_array( $result ) && ! isset( $result['failed'] ) ) {
-		set_transient( $transient_key, $result, DAY_IN_SECONDS );
+	if ( is_array( $result ) ) {
+		if ( ! isset( $result['failed'] ) ) {
+			set_transient( $transient_key, $result, DAY_IN_SECONDS );
+		} else {
+			set_transient( $transient_key, $result, 5 * MINUTE_IN_SECONDS );
+		}
 	}
 
 	return $result;

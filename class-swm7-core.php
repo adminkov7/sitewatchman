@@ -651,15 +651,28 @@ class Swm7_Core {
 
 		// get whois_service.
 		$val           = get_option( 'swm7_main_settings' );
-		$whois_service = isset( $val['whois_service'] ) ? esc_attr( $val['whois_service'] ) : '<br>none';
+		$whois_service = isset( $val['whois_service'] ) ? esc_attr( $val['whois_service'] ) : 'none';
 
 		$this->user_ip = $this->swm7_get_visitor_ip();
 
 		$ip_info  = '';
 		$ip_info .= 'IP Address: ' . sanitize_text_field( wp_unslash( $this->user_ip ) ) . "\n";
 
-		$arr     = swm7_who_is( $this->user_ip, $whois_service );
-		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : implode( ', ', $arr );
+		$arr = swm7_who_is( $this->user_ip, $whois_service );
+
+		$country = '';
+
+		if ( is_array( $arr ) ) {
+			if ( ! empty( $arr['failed'] ) ) {
+				$error_text = sanitize_text_field( $arr['failed'] );
+				$country    = '<span style="color:#d63638;">' . esc_html( $error_text ) . '</span>';
+				$ip_info   .= 'WHO-IS Status: ' . $error_text . "\n";
+			} elseif ( isset( $arr['country'] ) ) {
+				$country = $arr['country'];
+			} else {
+				$country = implode( ', ', $arr );
+			}
+		}
 
 		$provider_lat = null;
 		$provider_lon = null;
@@ -730,13 +743,25 @@ class Swm7_Core {
 		// phpcs:enable
 
 		$val           = get_option( 'swm7_main_settings' );
-		$whois_service = isset( $val['whois_service'] ) ? esc_attr( $val['whois_service'] ) : '<br>none';
+		$whois_service = isset( $val['whois_service'] ) ? esc_attr( $val['whois_service'] ) : 'none';
 		$this->user_ip = $this->swm7_get_visitor_ip();
 
 		$ip_info = 'IP Address: ' . sanitize_text_field( wp_unslash( $this->user_ip ) ) . "\n";
-
 		$arr     = swm7_who_is( $this->user_ip, $whois_service );
-		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : implode( ', ', $arr );
+
+		$country = '';
+
+		if ( is_array( $arr ) ) {
+			if ( ! empty( $arr['failed'] ) ) {
+				$error_text = sanitize_text_field( $arr['failed'] );
+				$country    = '<span style="color:#d63638;">' . esc_html( $error_text ) . '</span>';
+				$ip_info   .= 'WHO-IS Status: ' . $error_text . "\n";
+			} elseif ( isset( $arr['country'] ) ) {
+				$country = $arr['country'];
+			} else {
+				$country = implode( ', ', $arr );
+			}
+		}
 
 		$provider_lat = null;
 		$provider_lon = null;
@@ -880,9 +905,20 @@ class Swm7_Core {
 			}
 		}
 
-		$country = '';
 		$arr     = swm7_who_is( $this->user_ip, $whois_service );
-		$country = isset( $arr['country'] ) ? ( $arr['country'] ) : implode( ', ', $arr );
+		$country = '';
+
+		if ( is_array( $arr ) ) {
+			if ( ! empty( $arr['failed'] ) ) {
+				$error_text = sanitize_text_field( $arr['failed'] );
+				$country    = '<span style="color:#d63638;">' . esc_html( $error_text ) . '</span>';
+				$ip_info   .= 'WHO-IS Status: ' . $error_text . "\n";
+			} elseif ( isset( $arr['country'] ) ) {
+				$country = $arr['country'];
+			} else {
+				$country = implode( ', ', $arr );
+			}
+		}
 
 		$provider_lat = null;
 		$provider_lon = null;
