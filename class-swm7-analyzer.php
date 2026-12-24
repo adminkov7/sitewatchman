@@ -236,7 +236,7 @@ class Swm7_Analyzer {
 				'enabled' => true,
 				'rules'   => array(
 					// REAL DEFENSE: Mitigates automated security exploit tools including ir-sweep framework.
-					'~\b(?:sqlmap|w3af|dirbuster|nikito|hydra|nmap|acunetix|ir-sweep|zgrab|masscan|curl|go-http-client)\b~i',
+					'~\b(?:sqlmap|w3af|dirbuster|nikto|hydra|nmap|acunetix|ir-sweep|zgrab|masscan|curl|go-http-client)\b~i',
 				),
 				'label'   => 'Malicious Scanner Request',
 			),
@@ -269,6 +269,12 @@ class Swm7_Analyzer {
 		$user_agent      = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 		$accept          = isset( $_SERVER['HTTP_ACCEPT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT'] ) ) : '';
 		$accept_language = isset( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ) : '';
+
+		// Skip internal WordPress loopback User-Agent and HEAD availability probes.
+		$request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+		if ( 'HEAD' === $request_method || 0 === strpos( $user_agent, 'WordPress/' ) ) {
+			return false;
+		}
 
 		// 3. Allow verified search engines, social preview bots, validators, uptime monitors, and custom clients.
 		if ( $this->swm7_is_verified_bot( $user_agent ) ) {
@@ -438,6 +444,10 @@ class Swm7_Analyzer {
 		}
 
 		if ( current_user_can( 'manage_options' ) ) {
+			return false;
+		}
+
+		if ( $this->swm7_is_local( $this->target_ip ) ) {
 			return false;
 		}
 
@@ -692,22 +702,50 @@ class Swm7_Analyzer {
 	}
 
 	/**
-	 * Evaluates host parameters to determine if the connection originates from a private network.
+	 * Evaluates host parameters to determine if the connection originates from a private network or the server itself.
 	 *
-	 * Compares incoming targets against loopback addresses and dispatches native semantic verification
-	 * filtering layers to isolate private range profiles or reserved subnets from public infrastructures.
+	 * Compares incoming targets against loopback addresses, private/reserved ranges, the active server IP,
+	 * and the resolved host IP to prevent self-blocking on loopback HTTP requests.
 	 *
 	 * @since 1.0.0
 	 * @see filter_var
 	 *
 	 * @param string $ip The host IP address string designated for network environment analysis.
-	 * @return bool True if the connection matches a non-routable local or private infrastructure loop, false otherwise.
+	 * @return bool True if the connection matches a local, private, or self-originated infrastructure loop, false otherwise.
 	 */
 	private function swm7_is_local( string $ip ): bool {
-		if ( '127.0.0.1' === $ip || '::1' === $ip ) {
+		if ( '127.0.0.1' === $ip || '::1' === $ip || '0.0.0.0' === $ip ) {
 			return true;
 		}
+
 		$is_public = filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
-		return ( false === $is_public );
+		if ( false === $is_public ) {
+			return true;
+		}
+
+		// Check against the web server's own network interface IP.
+		$server_addr = isset( $_SERVER['SERVER_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SERVER_ADDR'] ) ) : '';
+		if ( ! empty( $server_addr ) && $ip === $server_addr ) {
+			return true;
+		}
+
+		// Check against the cached DNS IP of the site's own domain (for shared hosting / NAT loopback).
+		$site_host = wp_parse_url( home_url(), PHP_URL_HOST );
+		if ( ! empty( $site_host ) ) {
+			$cache_key = 'swm7_host_ip_' . md5( $site_host );
+			$host_ip   = get_transient( $cache_key );
+
+			if ( false === $host_ip ) {
+				$resolved = gethostbyname( $site_host );
+				$host_ip  = ( $resolved !== $site_host && filter_var( $resolved, FILTER_VALIDATE_IP ) ) ? $resolved : '';
+				set_transient( $cache_key, $host_ip, 12 * HOUR_IN_SECONDS );
+			}
+
+			if ( ! empty( $host_ip ) && $ip === $host_ip ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 }
