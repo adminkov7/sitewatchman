@@ -108,6 +108,48 @@ class Swm7_Analyzer {
 	}
 
 	/**
+	 * Checks whether the current request belongs to a verified search engine, social, or monitoring bot.
+	 *
+	 * Supports the open Web Bot Auth (RFC 9421) signature headers as well as a curated whitelist
+	 * of known legitimate crawlers and monitoring agents.
+	 *
+	 * @since 1.0.0
+	 * @param string $user_agent Raw or sanitized HTTP User-Agent string.
+	 * @return bool True if the bot is verified, false otherwise.
+	 */
+	private function swm7_is_verified_bot( string $user_agent ): bool {
+		// 1. Check for open Web Bot Auth (RFC 9421) cryptographic signature headers.
+		$sig_agent = isset( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ) : '';
+		$sig_input = isset( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ) : '';
+		$signature = isset( $_SERVER['HTTP_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE'] ) ) : '';
+
+		if (
+			! empty( $sig_agent ) &&
+			! empty( $signature ) &&
+			false !== strpos( $sig_input, 'tag="web-bot-auth"' )
+		) {
+			return true;
+		}
+
+		// 2. Fallback to verified User-Agent whitelist.
+		if ( empty( $user_agent ) ) {
+			return false;
+		}
+
+		$allowed_bots_regex = '~\b(?:' .
+			'Googlebot|Google-InspectionTool|Google-Lens|GoogleOther|Storebot-Google|APIs-Google|FeedFetcher-Google|Google-Site-Verification|Google-Read-Aloud|Mediapartners-Google|AdsBot-Google|' .
+			'YandexBot|YandexImages|YandexMetrika|YandexDirect|YandexAccessibilityBot|YandexRenderResourcesBot|YandexMobileBot|YandexFavicons|' .
+			'Bingbot|msnbot|DuckDuckBot|Applebot|Baiduspider|PetalBot|Mail\.RU_Bot|SeznamBot|Qwantify|Slurp|Sogou|' .
+			'OAI-SearchBot|ChatGPT-User|PerplexityBot|ClaudeBot|' .
+			'TelegramBot|WhatsApp|Viber|vkShare|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot|Slackbot|Pinterestbot|' .
+			'Feedly|FreshRSS|Tiny Tiny RSS|W3C_Validator|' .
+			'UptimeRobot|Pingdom|StatusCake|BetterUptime|Site24x7|HetrixTools|OhDear|Let\'s Encrypt|WP-WebRTC2-client' .
+			')\b~i';
+
+		return (bool) preg_match( $allowed_bots_regex, $user_agent );
+	}
+
+	/**
 	 * Compiles the multi-dimensional security compliance matrix of dynamic regex signatures.
 	 *
 	 * Interrogates persistent system settings to check enforcement rules, provisions active
@@ -125,6 +167,7 @@ class Swm7_Analyzer {
 			array(
 				'enable_anti_enum'      => 1,
 				'enable_code_injection' => 1,
+				'enable_header_anomaly' => 1,
 			)
 		);
 
@@ -184,6 +227,11 @@ class Swm7_Analyzer {
 				),
 				'label'   => 'SQL & Code Injection Protection',
 			),
+			'header_anomaly'   => array(
+				'enabled' => (bool) ( $settings['enable_header_anomaly'] ?? 1 ),
+				'rules'   => array(),
+				'label'   => 'HTTP Header Anomaly Protection',
+			),
 			'bad_bots'         => array(
 				'enabled' => true,
 				'rules'   => array(
@@ -193,6 +241,53 @@ class Swm7_Analyzer {
 				'label'   => 'Malicious Scanner Request',
 			),
 		);
+	}
+
+	/**
+	 * Evaluates incoming HTTP request headers for structural anomalies typical of headless scanners.
+	 *
+	 * Detects automated exploit tools that spoof standard browser User-Agents while omitting
+	 * mandatory browser headers (such as Accept-Language) or sending raw wildcard Accept headers
+	 * on standard page routes, while respecting legitimate APIs, webhooks, and verified crawlers.
+	 *
+	 * @since 1.0.0
+	 * @param string $label Descriptive rule label from the rules matrix.
+	 * @return bool True if a synthetic scanner header profile is detected, false otherwise.
+	 */
+	private function swm7_check_header_anomalies( string $label ): bool {
+		// 1. Skip WP-CLI, Cron, and non-HTTP contexts.
+		if ( ( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'DOING_CRON' ) && DOING_CRON ) ) {
+			return false;
+		}
+
+		// 2. Skip internal WordPress endpoints, feeds, sitemaps, and payment/webhook callbacks.
+		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		if ( preg_match( '~(?:/wp-json/|/wp-cron\.php|/admin-ajax\.php|/xmlrpc\.php|/wc-api/|/feed/?|/sitemap.*\.xml|/robots\.txt|/\.well-known/)~i', $request_uri ) ) {
+			return false;
+		}
+
+		$user_agent      = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
+		$accept          = isset( $_SERVER['HTTP_ACCEPT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT'] ) ) : '';
+		$accept_language = isset( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ) : '';
+
+		// 3. Allow verified search engines, social preview bots, validators, uptime monitors, and custom clients.
+		if ( $this->swm7_is_verified_bot( $user_agent ) ) {
+			return false;
+		}
+
+		// 4. Rule A: Spoofed browser User-Agent (Mozilla/5.0) without Accept-Language header.
+		if ( false !== stripos( $user_agent, 'Mozilla/5.0' ) && empty( $accept_language ) ) {
+			$this->triggered_signature = $label . ' (Spoofed Browser without Accept-Language)';
+			return true;
+		}
+
+		// 5. Rule B: Raw wildcard Accept (*/*) with no Accept-Language on standard frontend routes.
+		if ( '*/*' === trim( $accept ) && empty( $accept_language ) ) {
+			$this->triggered_signature = $label . ' (Wildcard Accept Scanner Profile)';
+			return true;
+		}
+
+		return false;
 	}
 
 	/**
@@ -269,7 +364,9 @@ class Swm7_Analyzer {
 		}
 
 		$user_agent = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
-		if ( false !== strpos( $user_agent, 'WP-WebRTC2-client' ) ) {
+
+		// Verified search engines, social preview crawlers, and uptime monitors fetch pages and assets concurrently.
+		if ( $this->swm7_is_verified_bot( $user_agent ) ) {
 			return false;
 		}
 
@@ -392,6 +489,12 @@ class Swm7_Analyzer {
 					$this->triggered_signature = $group['label'] . ' (URI Vector)';
 					return true;
 				}
+			}
+		}
+
+		if ( ! empty( $matrix['header_anomaly']['enabled'] ) ) {
+			if ( $this->swm7_check_header_anomalies( $matrix['header_anomaly']['label'] ) ) {
+				return true;
 			}
 		}
 

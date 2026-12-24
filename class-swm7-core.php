@@ -575,43 +575,56 @@ class Swm7_Core {
 	/**
 	 * Extracts and validates the genuine network IP address of the incoming request context.
 	 *
-	 * Inspects trusted infrastructure proxy parameters (Cloudflare, Reverse Proxies) sequentially,
-	 * isolates token segments, and executes strict semantic validation layers to prevent log injection
-	 * or database garbage corruption, falling back to basic remote headers or a zero-address safe state.
+	 * Evaluates REMOTE_ADDR to determine whether the connection originates from a trusted local
+	 * reverse proxy (Caddy, Nginx, Docker) or an explicitly whitelisted external proxy via the
+	 * 'swm7_trusted_proxies' filter before reading forwarding headers, preventing IP spoofing.
 	 *
 	 * @since 1.0.0
 	 * @return string A structurally verified IPv4 or IPv6 network address context.
 	 */
 	private function swm7_get_visitor_ip(): string {
-		// The base connection address is the only one the bot cannot spoof directly.
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$remote_addr = isset( $_SERVER['REMOTE_ADDR'] ) ? trim( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '';
-		$ip          = $remote_addr;
 
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-		if ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) ) {
+		if ( ! filter_var( $remote_addr, FILTER_VALIDATE_IP ) ) {
+			return '0.0.0.0';
+		}
+
+		// Check if the request originates from a local or internal reverse proxy (Caddy, Nginx, Docker).
+		$is_local_proxy = (
+			'127.0.0.1' === $remote_addr ||
+			'::1' === $remote_addr ||
+			false === filter_var( $remote_addr, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE )
+		);
+
+		/**
+		 * Filters the list of trusted external reverse proxy IP addresses.
+		 *
+		 * @since 1.0.0
+		 * @param array<int, string> $trusted_proxies List of trusted external proxy IPs.
+		 */
+		$trusted_proxies = apply_filters( 'swm7_trusted_proxies', array() );
+		$is_trusted_ext  = in_array( $remote_addr, (array) $trusted_proxies, true );
+
+		$ip = $remote_addr;
+
+		if ( $is_local_proxy || $is_trusted_ext ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			if ( ! empty( $_SERVER['HTTP_X_REAL_IP'] ) ) {
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+				$ip = trim( wp_unslash( $_SERVER['HTTP_X_REAL_IP'] ) );
+			} elseif ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+				$forwarded = trim( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) );
+				$ip        = trim( strtok( $forwarded, ',' ) );
+			}
+		} elseif ( ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] ) && ! empty( $_SERVER['HTTP_CF_RAY'] ) ) {
+			// Cloudflare support (require CF-Ray header alongside CF-Connecting-IP).
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			$ip = trim( wp_unslash( $_SERVER['HTTP_CF_CONNECTING_IP'] ) );
-		} elseif ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			$forwarded = trim( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) );
-			$ip        = trim( strtok( $forwarded, ',' ) );
-		} elseif ( ! empty( $_SERVER['HTTP_X_REAL_IP'] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
-			$ip = trim( wp_unslash( $_SERVER['HTTP_X_REAL_IP'] ) );
 		}
 
-		// Protection against log and database garbage injection.
-		if ( ! filter_var( $ip, FILTER_VALIDATE_IP ) ) {
-			// If the proxy headers return an invalid IP, we fall back to the guaranteed REMOTE_ADDR.
-			if ( filter_var( $remote_addr, FILTER_VALIDATE_IP ) ) {
-				$ip = $remote_addr;
-			} else {
-				$ip = '0.0.0.0'; // A full fallback if everything breaks.
-			}
-		}
-
-		return $ip;
+		return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : $remote_addr;
 	}
 
 	/**
@@ -1209,6 +1222,7 @@ class Swm7_Core {
 				'enable_gps_tracking'   => false,
 				'enable_anti_enum'      => false,
 				'enable_code_injection' => false,
+				'enable_header_anomaly' => false,
 			)
 		);
 
@@ -1217,9 +1231,10 @@ class Swm7_Core {
 		$waf_max_requests = isset( $settings['waf_max_requests'] ) ? intval( $settings['waf_max_requests'] ) : 5;
 		$waf_interval_sec = isset( $settings['waf_interval_sec'] ) ? intval( $settings['waf_interval_sec'] ) : 2;
 
-		// Новые строки статусов WAF.
-		$anti_enum_status = ! empty( $settings['enable_anti_enum'] ) ? 'Enabled' : 'Disabled';
-		$injection_status = ! empty( $settings['enable_code_injection'] ) ? 'Enabled' : 'Disabled';
+		// New WAF status lines.
+		$anti_enum_status      = ! empty( $settings['enable_anti_enum'] ) ? 'Enabled' : 'Disabled';
+		$injection_status      = ! empty( $settings['enable_code_injection'] ) ? 'Enabled' : 'Disabled';
+		$header_anomaly_status = ! empty( $settings['enable_header_anomaly'] ) ? 'Enabled' : 'Disabled';
 
 		$duration_days = intval( $settings['log_duration'] ?? 0 );
 		$duration_text = ( 0 === $duration_days ) ? 'Keep forever' : $duration_days . ' days';
@@ -1264,31 +1279,35 @@ class Swm7_Core {
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Injection Protect</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $injection_status ) . '</div>';
 
-		// Line 4: Max Requests Limit.
+		// Line 4: HTTP Header Anomaly status.
+		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Header Anomaly</div>';
+		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $header_anomaly_status ) . '</div>';
+
+		// Line 5: Max Requests Limit.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Requests Limit(max)</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $waf_max_requests ) . '</div>';
 
-		// Line 5: Time Interval.
+		// Line 6: Time Interval.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Time Interval(sec)</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $waf_interval_sec ) . '</div>';
 
-		// Line 6: Log Duration.
+		// Line 7: Log Duration.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Log Duration</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $duration_text ) . '</div>';
 
-		// Line 7: Visit Sound Signal.
+		// Line 8: Visit Sound Signal.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Visit Sound Signal</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $sound_status ) . '</div>';
 
-		// Line 8: Exact GPS Tracking.
+		// Line 9: Exact GPS Tracking.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Exact GPS Tracking</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $gps_tracking ) . '</div>';
 
-		// Line 9: Console Secret Key.
+		// Line 10: Console Secret Key.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Console Secret Key</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $php_eval_security ) . '</div>';
 
-		// Line 10: WHOIS Service.
+		// Line 11: WHOIS Service.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">WHO-IS Service</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $whois_service ) . '</div>';
 
@@ -2187,6 +2206,16 @@ class Swm7_Core {
 									<span class="description"><?php echo esc_html( 'Protect against SQL Injections, XSS scripts, and remote code execution attempts.' ); ?></span>
 								</td>
 							</tr>
+
+							<tr>
+								<th scope="row">
+									<label class="settings_labels" for="enable_header_anomaly"><?php echo esc_html( 'HTTP Header Anomaly Protection' ); ?></label>
+								</th>
+								<td>
+									<input id="enable_header_anomaly" name="swm7_main_settings[enable_header_anomaly]" type="checkbox" value="1" <?php checked( 1, $settings['enable_header_anomaly'] ?? 1 ); ?>>
+									<span class="description"><?php echo esc_html( 'Detect and block automated headless scanners with spoofed User-Agents or missing mandatory browser headers.' ); ?></span>
+								</td>
+							</tr>
 						</tbody>
 					</table>
 				</div>
@@ -2373,6 +2402,7 @@ class Swm7_Core {
 					'waf_interval_sec'      => 2,
 					'enable_anti_enum'      => false,
 					'enable_code_injection' => false,
+					'enable_header_anomaly' => false,
 					'whois_service'         => 'none',
 					'php_eval_security'     => '',
 					'visit_sound_signal'    => false,
@@ -2399,6 +2429,7 @@ class Swm7_Core {
 		$output['attack_analyzer']       = ! empty( $input['attack_analyzer'] ) ? 1 : false;
 		$output['enable_anti_enum']      = ! empty( $input['enable_anti_enum'] ) ? 1 : false;
 		$output['enable_code_injection'] = ! empty( $input['enable_code_injection'] ) ? 1 : false;
+		$output['enable_header_anomaly'] = ! empty( $input['enable_header_anomaly'] ) ? 1 : false;
 		$output['enable_gps_tracking']   = ! empty( $input['enable_gps_tracking'] ) ? 1 : false;
 
 		if ( isset( $input['log_duration'] ) ) {
