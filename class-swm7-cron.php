@@ -408,7 +408,7 @@ class Swm7_Cron {
 		// 1. Checking the WP core whitelist.
 		if ( in_array( $hook_name, $wp_core_cron_white_list, true ) ) {
 			++$this->wp_count;
-			$result['dirname']  = 'wp-includes (Ядро)';
+			$result['dirname']  = 'wp-includes (Core)';
 			$result['filename'] = 'List of WP system filters';
 			$result['step']     = 'step2';
 			return $result;

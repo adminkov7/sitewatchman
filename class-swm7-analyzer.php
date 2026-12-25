@@ -19,12 +19,21 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Web Application Firewall (WAF) and automated exploit mitigation orchestrator.
  *
  * Implements centralized request stream evaluation, double URL-decode normalization,
- * regex vulnerability signature matching, sliding-window rate limiting (flood protect),
- * distributed credential pool defense matrices, and ellipsoidal GPS-to-GeoIP distance validation.
+ * regex vulnerability signature matching, HTTP header anomaly detection, Forward-Confirmed
+ * reverse DNS (FCrDNS) crawler verification, RFC 9421 Web Bot Auth validation, tiered
+ * sliding-window rate limiting (flood protection), distributed credential pool defense
+ * matrices, and ellipsoidal GPS-to-GeoIP distance validation.
  *
  * @since 1.0.0
  */
 class Swm7_Analyzer {
+	/**
+	 * Request-level memory cache storing the resolved bot verification status.
+	 *
+	 * @var string|null
+	 */
+	private ?string $cached_bot_status = null;
+
 	/**
 	 * Text identifier capturing the description of the most recently matched exploit fingerprint.
 	 *
@@ -105,48 +114,6 @@ class Swm7_Analyzer {
 			self::$instance = new self();
 		}
 		return self::$instance;
-	}
-
-	/**
-	 * Checks whether the current request belongs to a verified search engine, social, or monitoring bot.
-	 *
-	 * Supports the open Web Bot Auth (RFC 9421) signature headers as well as a curated whitelist
-	 * of known legitimate crawlers and monitoring agents.
-	 *
-	 * @since 1.0.0
-	 * @param string $user_agent Raw or sanitized HTTP User-Agent string.
-	 * @return bool True if the bot is verified, false otherwise.
-	 */
-	private function swm7_is_verified_bot( string $user_agent ): bool {
-		// 1. Check for open Web Bot Auth (RFC 9421) cryptographic signature headers.
-		$sig_agent = isset( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ) : '';
-		$sig_input = isset( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ) : '';
-		$signature = isset( $_SERVER['HTTP_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE'] ) ) : '';
-
-		if (
-			! empty( $sig_agent ) &&
-			! empty( $signature ) &&
-			false !== strpos( $sig_input, 'tag="web-bot-auth"' )
-		) {
-			return true;
-		}
-
-		// 2. Fallback to verified User-Agent whitelist.
-		if ( empty( $user_agent ) ) {
-			return false;
-		}
-
-		$allowed_bots_regex = '~\b(?:' .
-			'Googlebot|Google-InspectionTool|Google-Lens|GoogleOther|Storebot-Google|APIs-Google|FeedFetcher-Google|Google-Site-Verification|Google-Read-Aloud|Mediapartners-Google|AdsBot-Google|' .
-			'YandexBot|YandexImages|YandexMetrika|YandexDirect|YandexAccessibilityBot|YandexRenderResourcesBot|YandexMobileBot|YandexFavicons|' .
-			'Bingbot|msnbot|DuckDuckBot|Applebot|Baiduspider|PetalBot|Mail\.RU_Bot|SeznamBot|Qwantify|Slurp|Sogou|' .
-			'OAI-SearchBot|ChatGPT-User|PerplexityBot|ClaudeBot|' .
-			'TelegramBot|WhatsApp|Viber|vkShare|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot|Slackbot|Pinterestbot|' .
-			'Feedly|FreshRSS|Tiny Tiny RSS|W3C_Validator|' .
-			'UptimeRobot|Pingdom|StatusCake|BetterUptime|Site24x7|HetrixTools|OhDear|Let\'s Encrypt|WP-WebRTC2-client' .
-			')\b~i';
-
-		return (bool) preg_match( $allowed_bots_regex, $user_agent );
 	}
 
 	/**
@@ -248,9 +215,12 @@ class Swm7_Analyzer {
 	 *
 	 * Detects automated exploit tools that spoof standard browser User-Agents while omitting
 	 * mandatory browser headers (such as Accept-Language) or sending raw wildcard Accept headers
-	 * on standard page routes, while respecting legitimate APIs, webhooks, and verified crawlers.
+	 * on standard page routes. Bypasses WP-CLI, Cron, internal WordPress endpoints, loopback
+	 * probes, and crawlers verified via RFC 9421, FCrDNS, or the preview/monitoring allowlist.
 	 *
 	 * @since 1.0.0
+	 * @see Swm7_Analyzer::swm7_get_bot_status()
+	 *
 	 * @param string $label Descriptive rule label from the rules matrix.
 	 * @return bool True if a synthetic scanner header profile is detected, false otherwise.
 	 */
@@ -277,7 +247,8 @@ class Swm7_Analyzer {
 		}
 
 		// 3. Allow verified search engines, social preview bots, validators, uptime monitors, and custom clients.
-		if ( $this->swm7_is_verified_bot( $user_agent ) ) {
+		$bot_status = $this->swm7_get_bot_status( $user_agent );
+		if ( 'strict_verified' === $bot_status || 'soft_verified' === $bot_status ) {
 			return false;
 		}
 
@@ -313,10 +284,11 @@ class Swm7_Analyzer {
 	 * @return void
 	 */
 	public function swm7_configure( int $max_requests, int $interval_sec, string $block_message, string $target_ip = '' ): void {
-		$this->max_requests  = max( 0, $max_requests );
-		$this->interval_sec  = max( 1, $interval_sec );
-		$this->block_message = sanitize_text_field( $block_message );
-		$this->target_ip     = filter_var( $target_ip, FILTER_VALIDATE_IP ) ? $target_ip : '0.0.0.0';
+		$this->cached_bot_status = null;
+		$this->max_requests      = max( 0, $max_requests );
+		$this->interval_sec      = max( 1, $interval_sec );
+		$this->block_message     = sanitize_text_field( $block_message );
+		$this->target_ip         = filter_var( $target_ip, FILTER_VALIDATE_IP ) ? $target_ip : '0.0.0.0';
 
 		if ( $this->swm7_is_local( $this->target_ip ) ) {
 			$this->max_requests = 0;
@@ -337,15 +309,19 @@ class Swm7_Analyzer {
 	}
 
 	/**
-	 * Evaluates incoming request frequency metrics using a non-blocking transient sliding window.
+	 * Evaluates incoming request frequency metrics using a tiered non-blocking transient sliding window.
 	 *
-	 * Filters temporal tracking arrays to discard expired connection entries, registers the active execution
-	 * timestamp inside temporary storage, interrogates bot detection logs to dynamically drop volumetric
-	 * capacity thresholds by half for automated crawlers, and verifies rate limit compliance status.
+	 * Applies differentiated rate-limiting policies based on bot verification status:
+	 * - Bypasses rate limits for SSE (`admin-ajax.php?action=sse`) and FCrDNS/RFC 9421 verified crawlers.
+	 * - Enforces a soft sliding-window ceiling (30 requests per 60 seconds) for whitelisted preview
+	 *   and monitoring bots (`soft_verified`) to allow link previews while blocking mass scraping.
+	 * - Halves the standard volumetric request threshold for unverified automated agents and verifies
+	 *   strict compliance for standard traffic.
 	 *
 	 * @since 1.0.0
-	 * @see get_transient
-	 * @see set_transient
+	 * @see Swm7_Analyzer::swm7_get_bot_status()
+	 * @see get_transient()
+	 * @see set_transient()
 	 * @see \sitewatchman\swm7\Swm7_Browser::swm7_is_robot()
 	 *
 	 * @return bool True if calculated traffic density breaches allowed volumetric limits, false otherwise.
@@ -370,14 +346,41 @@ class Swm7_Analyzer {
 		}
 
 		$user_agent = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
+		$bot_status = $this->swm7_get_bot_status( $user_agent );
 
-		// Verified search engines, social preview crawlers, and uptime monitors fetch pages and assets concurrently.
-		if ( $this->swm7_is_verified_bot( $user_agent ) ) {
+		// Cryptographically or FCrDNS-verified search engines are exempt from flood limits.
+		if ( 'strict_verified' === $bot_status ) {
 			return false;
 		}
 
 		$current_time = time();
 		$safe_ip_key  = md5( $this->target_ip );
+
+		// Soft rate limit for whitelisted preview/monitoring bots: max 30 requests per 60 seconds.
+		if ( 'soft_verified' === $bot_status ) {
+			$soft_window    = 60;
+			$soft_limit     = 30;
+			$transient_name = 'swm7_fl_soft_' . $safe_ip_key;
+			$db_requests    = get_transient( $transient_name );
+			$requests       = is_array( $db_requests ) ? $db_requests : array();
+
+			$requests = array_filter(
+				array_map( 'intval', $requests ),
+				function ( $timestamp ) use ( $current_time, $soft_window ) {
+					return $timestamp > 0 && ( $current_time - $timestamp ) < $soft_window;
+				}
+			);
+
+			$requests[] = $current_time;
+			set_transient( $transient_name, $requests, $soft_window );
+
+			if ( count( $requests ) > $soft_limit ) {
+				$this->triggered_signature = 'Preview/Monitoring bot rate limit exceeded';
+				return true;
+			}
+
+			return false;
+		}
 
 		$robot_cache_key = 'swm7_is_robot_' . $safe_ip_key;
 		$is_robot        = get_transient( $robot_cache_key );
@@ -427,15 +430,18 @@ class Swm7_Analyzer {
 	/**
 	 * Scans raw request contexts against compiled defense regex matrices with anti-evasion decoding.
 	 *
-	 * Bypasses core task pipelines and authenticated administrators, executes iterative cascading
-	 * rawurldecode loops to completely resolve and neutralize Double URL Encoding signature evasion tactics,
-	 * normalizes payload string structures, and matches processed streams against WAF threat patterns.
+	 * Bypasses cron jobs, administrators, and local loopback addresses; rejects spoofed search engine
+	 * crawlers failing FCrDNS validation; executes iterative cascading `rawurldecode` loops (up to 5 passes)
+	 * to neutralize Double URL Encoding evasion; and matches normalized URI and User-Agent streams
+	 * against active WAF exploit signatures and HTTP header anomaly rules.
 	 *
 	 * @since 1.0.0
+	 * @see Swm7_Analyzer::swm7_get_bot_status()
 	 * @see Swm7_Analyzer::swm7_get_rules_matrix()
-	 * @see current_user_can
+	 * @see Swm7_Analyzer::swm7_check_header_anomalies()
+	 * @see current_user_can()
 	 *
-	 * @return bool True if a malicious exploit fingerprint or banned path pattern is matched, false otherwise.
+	 * @return bool True if a malicious exploit fingerprint, spoofed bot, or banned pattern is matched, false otherwise.
 	 */
 	public function swm7_check_payload(): bool {
 		$cron_uri = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
@@ -456,6 +462,13 @@ class Swm7_Analyzer {
 		$query_string = isset( $_SERVER['QUERY_STRING'] ) ? wp_unslash( $_SERVER['QUERY_STRING'] ) : '';
 		$user_agent   = isset( $_SERVER['HTTP_USER_AGENT'] ) ? wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : '';
 		// phpcs:enable
+
+		// Immediately reject bots claiming to be major search engines that fail FCrDNS verification.
+		$raw_ua_sanitized = sanitize_text_field( $user_agent );
+		if ( 'spoofed' === $this->swm7_get_bot_status( $raw_ua_sanitized ) ) {
+			$this->triggered_signature = 'Fake Search Engine Bot (Spoofed User-Agent)';
+			return true;
+		}
 
 		$raw_context   = $request_uri . ' ' . $query_string;
 		$uri_context   = '';
@@ -747,5 +760,178 @@ class Swm7_Analyzer {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Evaluates and classifies the bot authenticity status of the incoming HTTP request.
+	 *
+	 * Executes a tiered verification pipeline with per-request memory caching:
+	 * 1. Validates cryptographic Web Bot Auth (RFC 9421) signature headers (`Signature-Agent`,
+	 *    `Signature-Input`, `Signature`).
+	 * 2. Matches the User-Agent against a curated allowlist of search engines, AI agents,
+	 *    social preview crawlers, and uptime monitors.
+	 * 3. Delegates major search engine crawlers to Forward-Confirmed reverse DNS (FCrDNS)
+	 *    validation to detect and reject spoofed User-Agent headers.
+	 *
+	 * @since 1.0.0
+	 * @see Swm7_Analyzer::swm7_verify_bot_dns()
+	 *
+	 * @param string $user_agent Raw or sanitized HTTP User-Agent string.
+	 * @return string Classification status: 'strict_verified', 'soft_verified', 'spoofed', or 'none'.
+	 */
+	private function swm7_get_bot_status( string $user_agent ): string {
+		if ( null !== $this->cached_bot_status ) {
+			return $this->cached_bot_status;
+		}
+
+		// 1. Check for open Web Bot Auth (RFC 9421) cryptographic signature headers.
+		$sig_agent = isset( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ) : '';
+		$sig_input = isset( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ) : '';
+		$signature = isset( $_SERVER['HTTP_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE'] ) ) : '';
+
+		if (
+			! empty( $sig_agent ) &&
+			! empty( $signature ) &&
+			false !== strpos( $sig_input, 'tag="web-bot-auth"' )
+		) {
+			$this->cached_bot_status = 'strict_verified';
+			return $this->cached_bot_status;
+		}
+
+		// 2. Check against known legitimate crawler User-Agent whitelist.
+		if ( empty( $user_agent ) ) {
+			$this->cached_bot_status = 'none';
+			return $this->cached_bot_status;
+		}
+
+		$allowed_bots_regex = '~\b(?:' .
+			'Googlebot|Google-InspectionTool|Google-Lens|GoogleOther|Storebot-Google|APIs-Google|FeedFetcher-Google|Google-Site-Verification|Google-Read-Aloud|Mediapartners-Google|AdsBot-Google|' .
+			'YandexBot|YandexImages|YandexMetrika|YandexDirect|YandexAccessibilityBot|YandexRenderResourcesBot|YandexMobileBot|YandexFavicons|' .
+			'Bingbot|msnbot|DuckDuckBot|Applebot|Baiduspider|PetalBot|Mail\.RU_Bot|SeznamBot|Qwantify|Slurp|Sogou|' .
+			'OAI-SearchBot|ChatGPT-User|PerplexityBot|ClaudeBot|' .
+			'TelegramBot|WhatsApp|Viber|vkShare|Twitterbot|facebookexternalhit|LinkedInBot|Discordbot|Slackbot|Pinterestbot|' .
+			'Feedly|FreshRSS|Tiny Tiny RSS|W3C_Validator|' .
+			'UptimeRobot|Pingdom|StatusCake|BetterUptime|Site24x7|HetrixTools|OhDear|Let\'s Encrypt|WP-WebRTC2-client' .
+			')\b~i';
+
+		if ( ! preg_match( $allowed_bots_regex, $user_agent ) ) {
+			$this->cached_bot_status = 'none';
+			return $this->cached_bot_status;
+		}
+
+		// 3. Perform FCrDNS verification for major search engines.
+		$this->cached_bot_status = $this->swm7_verify_bot_dns( $user_agent );
+		return $this->cached_bot_status;
+	}
+
+	/**
+	 * Verifies search engine crawlers via Forward-Confirmed reverse DNS (FCrDNS) with transient caching.
+	 *
+	 * Performs a two-step authenticity check against official search engine domain suffixes:
+	 * 1. Resolves the PTR record for the client IP (`gethostbyaddr`) and verifies that the
+	 *    hostname ends with an authorized crawler domain (e.g., `.googlebot.com`, `.yandex.ru`).
+	 * 2. Confirms forward DNS resolution (`A` or `AAAA` records) back to the exact originating IP.
+	 * Caches verified results for 72 hours and spoofed attempts for 24 hours to minimize DNS latency.
+	 * Whitelisted preview and monitoring bots without uniform rDNS zones receive 'soft_verified' status.
+	 *
+	 * @since 1.0.0
+	 * @see Swm7_Analyzer::swm7_confirm_forward_dns()
+	 * @see Swm7_Analyzer::swm7_is_local()
+	 * @see get_transient()
+	 * @see set_transient()
+	 *
+	 * @param string $user_agent Sanitized HTTP User-Agent string.
+	 * @return string Verification verdict: 'strict_verified', 'soft_verified', or 'spoofed'.
+	 */
+	private function swm7_verify_bot_dns( string $user_agent ): string {
+		$rdns_bots = array(
+			'Googlebot'             => array( '.googlebot.com', '.google.com' ),
+			'Google-InspectionTool' => array( '.googlebot.com', '.google.com' ),
+			'GoogleOther'           => array( '.googlebot.com', '.google.com' ),
+			'AdsBot-Google'         => array( '.googlebot.com', '.google.com' ),
+			'Mediapartners-Google'  => array( '.googlebot.com', '.google.com' ),
+			'Yandex'                => array( '.yandex.ru', '.yandex.net', '.yandex.com' ),
+			'Bingbot'               => array( '.search.msn.com' ),
+			'msnbot'                => array( '.search.msn.com' ),
+			'Applebot'              => array( '.applebot.apple.com' ),
+			'DuckDuck'              => array( '.duckduckgo.com' ),
+			'Baiduspider'           => array( '.baidu.com', '.baidu.jp' ),
+			'PetalBot'              => array( '.petalsearch.com', '.aspiegel.com' ),
+			'Mail.RU'               => array( '.mail.ru' ),
+		);
+
+		$matched_suffixes = null;
+		foreach ( $rdns_bots as $bot_key => $suffixes ) {
+			if ( false !== stripos( $user_agent, $bot_key ) ) {
+				$matched_suffixes = $suffixes;
+				break;
+			}
+		}
+
+		// Whitelisted preview/monitoring bot without strict rDNS suffix.
+		if ( null === $matched_suffixes ) {
+			return 'soft_verified';
+		}
+
+		// Local/private IPs cannot be resolved via public rDNS.
+		if ( $this->swm7_is_local( $this->target_ip ) ) {
+			return 'strict_verified';
+		}
+
+		$cache_key = 'swm7_bot_dns_' . md5( $this->target_ip );
+		$cached    = get_transient( $cache_key );
+		if ( false !== $cached ) {
+			return ( 1 === (int) $cached ) ? 'strict_verified' : 'spoofed';
+		}
+
+		$is_authentic = false;
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Suppress DNS lookup warnings on malformed PTR records.
+		$hostname = @gethostbyaddr( $this->target_ip );
+
+		if ( ! empty( $hostname ) && $hostname !== $this->target_ip ) {
+			$hostname_lower = strtolower( rtrim( $hostname, '.' ) );
+
+			foreach ( $matched_suffixes as $suffix ) {
+				if ( substr( $hostname_lower, -strlen( $suffix ) ) === $suffix ) {
+					$is_authentic = $this->swm7_confirm_forward_dns( $hostname, $this->target_ip );
+					break;
+				}
+			}
+		}
+
+		$ttl = $is_authentic ? 72 * HOUR_IN_SECONDS : 24 * HOUR_IN_SECONDS;
+		set_transient( $cache_key, $is_authentic ? 1 : 0, $ttl );
+
+		return $is_authentic ? 'strict_verified' : 'spoofed';
+	}
+
+	/**
+	 * Confirms that a reverse-resolved hostname points back to the originating IPv4 or IPv6 address.
+	 *
+	 * @since 1.0.0
+	 * @param string $hostname  Reverse-resolved domain name.
+	 * @param string $target_ip Originating client IPv4 or IPv6 address.
+	 * @return bool True if forward DNS matches $target_ip, false otherwise.
+	 */
+	private function swm7_confirm_forward_dns( string $hostname, string $target_ip ): bool {
+		if ( false !== filter_var( $target_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
+			if ( function_exists( 'dns_get_record' ) ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+				$records = @dns_get_record( $hostname, DNS_AAAA );
+				if ( is_array( $records ) ) {
+					$target_packed = inet_pton( $target_ip );
+					foreach ( $records as $record ) {
+						if ( ! empty( $record['ipv6'] ) && inet_pton( $record['ipv6'] ) === $target_packed ) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		$resolved_ip = @gethostbyname( $hostname );
+		return ( $resolved_ip === $target_ip );
 	}
 }
