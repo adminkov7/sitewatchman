@@ -175,6 +175,11 @@ function swm7_register_core_help_tabs( $screen ) {
 							<td><code>Malicious Scanner Request</code></td>
 						</tr>
 						<tr>
+							<td><strong>Bot Verification (FCrDNS &amp; Web Bot Auth)</strong></td>
+							<td>Validates legitimate search engines via Forward-Confirmed Reverse DNS (FCrDNS) and verifies modern AI/search crawlers cryptographically via <strong>RFC 9421 Web Bot Auth (Ed25519)</strong> public key directories, blocking forged crawler identities.</td>
+							<td><code>Fake Search Engine Bot (Spoofed User-Agent)</code> / <code>Invalid Web Bot Auth Signature (RFC 9421)</code></td>
+						</tr>
+						<tr>
 							<td><strong>HTTP Header Anomaly</strong></td>
 							<td>Detects headless scrapers and spoofed browser User-Agents missing mandatory <code>Accept-Language</code> headers or using raw wildcard <code>*/*</code> profiles, while exempting verified crawlers and same-origin AJAX/Fetch subrequests.</td>
 							<td><code>HTTP Header Anomaly Protection</code></td>

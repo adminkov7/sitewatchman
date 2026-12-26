@@ -6,7 +6,7 @@
  * @author      Oleg Klenitsky <klenitskiy.oleg@mail.ru>
  * @copyright   2026 Oleg Klenitsky
  * @license     GPL-2.0-or-later
- * @version     1.0.0
+ * @version     1.1.0
  */
 
 namespace sitewatchman\swm7;
@@ -20,9 +20,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Implements centralized request stream evaluation, double URL-decode normalization,
  * regex vulnerability signature matching, HTTP header anomaly detection, Forward-Confirmed
- * reverse DNS (FCrDNS) crawler verification, RFC 9421 Web Bot Auth validation, tiered
- * sliding-window rate limiting (flood protection), distributed credential pool defense
- * matrices, and ellipsoidal GPS-to-GeoIP distance validation.
+ * reverse DNS (FCrDNS) crawler verification, RFC 9421 Web Bot Auth Ed25519 validation,
+ * tiered sliding-window rate limiting (flood protection), distributed credential pool
+ * defense matrices, and ellipsoidal GPS-to-GeoIP distance validation.
  *
  * @since 1.0.0
  */
@@ -244,7 +244,7 @@ class Swm7_Analyzer {
 		}
 
 		// 4. Exempt core WordPress background, AJAX, REST, and RSS endpoints.
-		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		$request_uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 		$exempt_paths = array(
 			'/wp-cron.php',
 			'/admin-ajax.php',
@@ -409,7 +409,7 @@ class Swm7_Analyzer {
 
 		$bot_status = $this->swm7_get_bot_status();
 
-		// Strict-verified crawlers (FCrDNS confirmed) bypass rate limits.
+		// Strict-verified crawlers (FCrDNS or RFC 9421 Ed25519 confirmed) bypass rate limits.
 		if ( 'strict_verified' === $bot_status ) {
 			return false;
 		}
@@ -419,7 +419,7 @@ class Swm7_Analyzer {
 		$now        = time();
 		$window     = 60;
 
-		// Soft-verified bots (link-preview crawlers, uptime monitors, unverified web-bot-auth)
+		// Soft-verified bots (link-preview crawlers, uptime monitors, or fallback web-bot-auth)
 		// receive a dedicated 30 requests per 60 seconds window.
 		if ( 'soft_verified' === $bot_status ) {
 			$transient_name = 'swm7_fl_soft_' . $bucket_md5;
@@ -461,9 +461,9 @@ class Swm7_Analyzer {
 	 * Scans raw request contexts against compiled defense regex matrices with anti-evasion decoding.
 	 *
 	 * Bypasses cron jobs, administrators, and local loopback addresses; rejects spoofed search engine
-	 * crawlers failing FCrDNS validation; executes iterative cascading `rawurldecode` loops (up to 5 passes)
-	 * to neutralize Double URL Encoding evasion; and matches normalized URI and User-Agent streams
-	 * against active WAF exploit signatures and HTTP header anomaly rules.
+	 * crawlers failing FCrDNS or RFC 9421 validation; executes iterative cascading `rawurldecode` loops
+	 * (up to 5 passes) to neutralize Double URL Encoding evasion; and matches normalized URI and
+	 * User-Agent streams against active WAF exploit signatures and HTTP header anomaly rules.
 	 *
 	 * @since 1.0.0
 	 * @see Swm7_Analyzer::swm7_get_bot_status()
@@ -493,10 +493,14 @@ class Swm7_Analyzer {
 		$user_agent   = isset( $_SERVER['HTTP_USER_AGENT'] ) ? wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : '';
 		// phpcs:enable
 
-		// Immediately reject bots claiming to be major search engines that fail FCrDNS verification.
+		// Immediately reject bots claiming to be major search engines (FCrDNS) or Web Bot Auth agents that fail verification.
 		$raw_ua_sanitized = sanitize_text_field( $user_agent );
 		if ( 'spoofed' === $this->swm7_get_bot_status( $raw_ua_sanitized ) ) {
-			$this->triggered_signature = 'Fake Search Engine Bot (Spoofed User-Agent)';
+			if ( isset( $_SERVER['HTTP_SIGNATURE_AGENT'] ) || isset( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ) {
+				$this->triggered_signature = 'Invalid Web Bot Auth Signature (RFC 9421)';
+			} else {
+				$this->triggered_signature = 'Fake Search Engine Bot (Spoofed User-Agent)';
+			}
 			return true;
 		}
 
@@ -794,7 +798,7 @@ class Swm7_Analyzer {
 
 	/**
 	 * Determine bot verification status using a three-tier pipeline:
-	 * 1. RFC 9421 Web Bot Auth headers (soft-verified until full JWKS Ed25519 check).
+	 * 1. RFC 9421 Web Bot Auth cryptographic Ed25519 signature verification via JWKS.
 	 * 2. Forward-Confirmed Reverse DNS (FCrDNS) for major search engines.
 	 * 3. Soft-verified allowlist for link-preview bots and uptime monitors.
 	 *
@@ -808,15 +812,13 @@ class Swm7_Analyzer {
 			return $this->cached_bot_status;
 		}
 
-		// Tier 1: RFC 9421 Web Bot Auth structural check.
-		// Downgraded to 'soft_verified' (rate-limited at 30 req/60s) until cryptographic
-		// Ed25519 signature + JWKS keyid + created/expires verification is performed.
+		// Tier 1: RFC 9421 Web Bot Auth cryptographic verification (Ed25519).
 		$sig_agent = isset( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_AGENT'] ) ) : '';
 		$signature = isset( $_SERVER['HTTP_SIGNATURE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE'] ) ) : '';
 		$sig_input = isset( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SIGNATURE_INPUT'] ) ) : '';
 
 		if ( ! empty( $sig_agent ) && ! empty( $signature ) && false !== strpos( $sig_input, 'tag="web-bot-auth"' ) ) {
-			$this->cached_bot_status = 'soft_verified';
+			$this->cached_bot_status = $this->swm7_verify_web_bot_auth( $sig_agent, $signature, $sig_input );
 			return $this->cached_bot_status;
 		}
 
@@ -960,5 +962,286 @@ class Swm7_Analyzer {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		$resolved_ip = @gethostbyname( $hostname );
 		return ( $resolved_ip === $target_ip );
+	}
+
+	/**
+	 * Cryptographically verifies RFC 9421 Web Bot Auth requests using Ed25519 signatures.
+	 *
+	 * Validates signature timestamps, prevents SSRF by enforcing public HTTPS agent origins,
+	 * fetches and caches JWK public keys from `/.well-known/http-message-signatures-directory`,
+	 * reconstructs the canonical signature base, and verifies the detached Ed25519 signature.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $sig_agent Raw Signature-Agent header value.
+	 * @param string $signature Raw Signature header value.
+	 * @param string $sig_input Raw Signature-Input header value.
+	 * @return string Verification verdict: 'strict_verified', 'soft_verified', or 'spoofed'.
+	 */
+	private function swm7_verify_web_bot_auth( string $sig_agent, string $signature, string $sig_input ): string {
+		// Ensure WordPress sodium_compat polyfill is loaded if native ext-sodium is disabled.
+		if ( ! function_exists( 'sodium_crypto_sign_verify_detached' ) && defined( 'ABSPATH' ) && defined( 'WPINC' ) ) {
+			$compat_file = ABSPATH . WPINC . '/sodium_compat/autoload.php';
+			if ( file_exists( $compat_file ) ) {
+				require_once $compat_file;
+			}
+		}
+
+		// Graceful fallback if neither native sodium nor WP polyfill is available.
+		if ( ! function_exists( 'sodium_crypto_sign_verify_detached' ) ) {
+			return 'soft_verified';
+		}
+
+		// 1. Parse Signature-Input label, covered components, and parameters.
+		if ( ! preg_match( '/^([a-z0-9_-]+)=\(([^)]*)\)(.*)$/i', trim( $sig_input ), $input_matches ) ) {
+			return 'spoofed';
+		}
+
+		$label          = $input_matches[1];
+		$raw_components = trim( $input_matches[2] );
+		$raw_params     = $input_matches[3];
+		$input_params   = '(' . $raw_components . ')' . $raw_params;
+
+		// Extract keyid, created, and expires parameters.
+		$keyid   = '';
+		$created = 0;
+		$expires = 0;
+
+		if ( preg_match( '/;keyid="([^"]+)"/', $raw_params, $m ) ) {
+			$keyid = $m[1];
+		}
+		if ( preg_match( '/;created=(\d+)/', $raw_params, $m ) ) {
+			$created = (int) $m[1];
+		}
+		if ( preg_match( '/;expires=(\d+)/', $raw_params, $m ) ) {
+			$expires = (int) $m[1];
+		}
+
+		if ( empty( $keyid ) ) {
+			return 'spoofed';
+		}
+
+		// 2. Enforce replay-window timestamps (allow 60s clock skew).
+		$now = time();
+		if ( $created > 0 && $created > ( $now + 60 ) ) {
+			return 'spoofed';
+		}
+		if ( $expires > 0 && $expires < ( $now - 60 ) ) {
+			return 'spoofed';
+		}
+		if ( $created > 0 && 0 === $expires && ( $now - $created ) > 300 ) {
+			return 'spoofed';
+		}
+
+		// 3. Extract matching Base64 signature bytes from Signature header (e.g., sig1=:...:).
+		$sig_pattern = '/(?:^|,)\s*' . preg_quote( $label, '/' ) . '=:([A-Za-z0-9+\/=_-]+):/';
+		if ( ! preg_match( $sig_pattern, $signature, $sig_matches ) ) {
+			return 'spoofed';
+		}
+
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decoding RFC 9421 binary Ed25519 signature octets.
+		$raw_signature = base64_decode( strtr( $sig_matches[1], '-_', '+/' ), true );
+		if ( false === $raw_signature || 64 !== strlen( $raw_signature ) ) {
+			return 'spoofed';
+		}
+
+		// 4. Validate Signature-Agent URL and fetch Ed25519 public key from directory.
+		$agent_url  = trim( $sig_agent, " \t\n\r\0\x0B\"" );
+		$public_key = $this->swm7_fetch_bot_auth_public_key( $agent_url, $keyid );
+		if ( false === $public_key ) {
+			return 'spoofed';
+		}
+
+		// 5. Reconstruct canonical RFC 9421 signature base.
+		$components     = preg_split( '/\s+/', $raw_components, -1, PREG_SPLIT_NO_EMPTY );
+		$signature_base = $this->swm7_build_rfc9421_signature_base( is_array( $components ) ? $components : array(), $input_params );
+		if ( false === $signature_base ) {
+			return 'spoofed';
+		}
+
+		// 6. Verify detached Ed25519 signature.
+		try {
+			$is_valid = sodium_crypto_sign_verify_detached( $raw_signature, $signature_base, $public_key );
+		} catch ( \Throwable $e ) {
+			return 'spoofed';
+		}
+
+		return $is_valid ? 'strict_verified' : 'spoofed';
+	}
+
+	/**
+	 * Fetches and caches the Ed25519 public key from a bot's HTTP Message Signatures directory.
+	 *
+	 * Includes SSRF protection by verifying that the agent origin uses HTTPS, has no custom port,
+	 * and resolves exclusively to public, non-reserved IP addresses.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $agent_url Agent origin URL from Signature-Agent header.
+	 * @param string $keyid     Key identifier (JWK thumbprint / kid) from Signature-Input.
+	 * @return string|false Raw 32-byte Ed25519 public key binary string, or false on failure.
+	 */
+	private function swm7_fetch_bot_auth_public_key( string $agent_url, string $keyid ) {
+		$parsed = wp_parse_url( $agent_url );
+		if ( ! is_array( $parsed ) || empty( $parsed['scheme'] ) || 'https' !== strtolower( $parsed['scheme'] ) || empty( $parsed['host'] ) ) {
+			return false;
+		}
+
+		// Reject non-standard ports or embedded credentials to prevent SSRF.
+		if ( ! empty( $parsed['port'] ) || ! empty( $parsed['user'] ) || ! empty( $parsed['pass'] ) ) {
+			return false;
+		}
+
+		$host      = strtolower( $parsed['host'] );
+		$cache_key = 'swm7_wba_jwks_' . md5( $host );
+		$jwks      = get_transient( $cache_key );
+
+		if ( false === $jwks ) {
+			// SSRF protection: ensure host resolves to a public IP before making an outbound HTTP request.
+			$resolved_ip = gethostbyname( $host );
+			if ( $resolved_ip === $host || false === filter_var( $resolved_ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+				set_transient( $cache_key, array(), 6 * HOUR_IN_SECONDS );
+				return false;
+			}
+
+			$directory_url = 'https://' . $host . '/.well-known/http-message-signatures-directory';
+			$response      = wp_safe_remote_get(
+				$directory_url,
+				array(
+					'timeout'     => 3,
+					'redirection' => 2,
+					'headers'     => array(
+						'Accept' => 'application/http-message-signatures-directory+json, application/json',
+					),
+				)
+			);
+
+			if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+				set_transient( $cache_key, array(), HOUR_IN_SECONDS );
+				return false;
+			}
+
+			$decoded = json_decode( wp_remote_retrieve_body( $response ), true );
+			$jwks    = ( is_array( $decoded ) && ! empty( $decoded['keys'] ) && is_array( $decoded['keys'] ) ) ? $decoded['keys'] : array();
+			set_transient( $cache_key, $jwks, 24 * HOUR_IN_SECONDS );
+		}
+
+		if ( ! is_array( $jwks ) || empty( $jwks ) ) {
+			return false;
+		}
+
+		foreach ( $jwks as $jwk ) {
+			if ( ! is_array( $jwk ) ) {
+				continue;
+			}
+			if ( isset( $jwk['kid'] ) && $jwk['kid'] === $keyid && 'OKP' === ( $jwk['kty'] ?? '' ) && 'Ed25519' === ( $jwk['crv'] ?? '' ) && ! empty( $jwk['x'] ) ) {
+				$bin_key = $this->swm7_base64url_decode( (string) $jwk['x'] );
+				if ( false !== $bin_key && 32 === strlen( $bin_key ) ) {
+					return $bin_key;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Builds the canonical RFC 9421 signature base string from covered request components.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param array<int, string> $components   Ordered list of quoted component identifiers.
+	 * @param string             $input_params Serialized Signature-Input parameters after `=`.
+	 * @return string|false Canonical signature base string, or false if a covered component is missing.
+	 */
+	private function swm7_build_rfc9421_signature_base( array $components, string $input_params ) {
+		$lines = array();
+
+		foreach ( $components as $raw_comp ) {
+			$comp = trim( $raw_comp, '"' );
+			if ( empty( $comp ) ) {
+				continue;
+			}
+
+			$value = $this->swm7_get_rfc9421_component_value( $comp );
+			if ( false === $value ) {
+				return false;
+			}
+
+			$lines[] = '"' . $comp . '": ' . $value;
+		}
+
+		$lines[] = '"@signature-params": ' . $input_params;
+
+		return implode( "\n", $lines );
+	}
+
+	/**
+	 * Resolves a single RFC 9421 derived component or HTTP header field value from the active request.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $component Lowercase RFC 9421 component identifier.
+	 * @return string|false Component value, or false if unavailable.
+	 */
+	private function swm7_get_rfc9421_component_value( string $component ) {
+		$scheme = is_ssl() ? 'https' : 'http';
+		$host   = isset( $_SERVER['HTTP_HOST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) : '';
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Raw URI required for exact cryptographic signature verification.
+		$uri = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '/';
+
+		switch ( $component ) {
+			case '@method':
+				return isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+
+			case '@authority':
+				return strtolower( $host );
+
+			case '@scheme':
+				return $scheme;
+
+			case '@path':
+				$path = wp_parse_url( $uri, PHP_URL_PATH );
+				return ( is_string( $path ) && '' !== $path ) ? $path : '/';
+
+			case '@query':
+				$query = wp_parse_url( $uri, PHP_URL_QUERY );
+				return '?' . ( is_string( $query ) ? $query : '' );
+
+			case '@request-target':
+				return $uri;
+
+			case '@target-uri':
+				if ( empty( $host ) ) {
+					return false;
+				}
+				return $scheme . '://' . strtolower( $host ) . $uri;
+
+			default:
+				$server_key = 'HTTP_' . strtoupper( str_replace( '-', '_', $component ) );
+				if ( ! isset( $_SERVER[ $server_key ] ) ) {
+					return false;
+				}
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact header octets needed for RFC 9421 signature verification.
+				$header_val = wp_unslash( $_SERVER[ $server_key ] );
+				return trim( preg_replace( '/\s+/', ' ', (string) $header_val ) );
+		}
+	}
+
+	/**
+	 * Decodes a Base64URL-encoded string into raw binary bytes.
+	 *
+	 * @since 1.1.0
+	 *
+	 * @param string $data Base64URL string without padding.
+	 * @return string|false Decoded binary string, or false on failure.
+	 */
+	private function swm7_base64url_decode( string $data ) {
+		$remainder = strlen( $data ) % 4;
+		if ( $remainder > 0 ) {
+			$data .= str_repeat( '=', 4 - $remainder );
+		}
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decoding JWK Ed25519 public key parameter 'x'.
+		return base64_decode( strtr( $data, '-_', '+/' ), true );
 	}
 }
