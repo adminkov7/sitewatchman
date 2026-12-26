@@ -112,26 +112,6 @@ function swm7_class_set_state_check( $matches ) {
 }
 
 /**
- * Return int 0 if a executable statement is in the session buffer, non-zero otherwise.
- *
- * @param object $code Code for parse.
- * @throws Exception Variable \'%s\' is not set.
- * @throws Exception Variable \'%s\' is not a class.
- * @throws Exception Variable %s (Class '%s') doesn't have a method named '%s'.
- * @throws Exception Variable \'%s\' is not set.
- * @throws Exception Variable \'%s\' is not a class.
- * @throws Exception Variable %s (Class '%s') doesn't have a method named '%s'.
- * @throws Exception Variable \'%s\' is not a array'.
- * @throws Exception Class \'%s\' doesn\'t exist.
- * @throws Exception Class '%s' doesn't have a method named '%s'.
- * @return integer.
- */
-
-if ( ! defined( 'ABSPATH' ) ) {
-	exit;
-}
-
-/**
  * Analyzes multi-line PHP source buffers using lexical token splitting and predictive state validation graphs.
  *
  * Interrogates and updates transient option storage to manage session execution histories. Strips white-spaces and

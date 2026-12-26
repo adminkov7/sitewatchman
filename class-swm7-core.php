@@ -439,7 +439,7 @@ class Swm7_Core {
 		if ( 1 === $attack_analyzer && class_exists( '\sitewatchman\swm7\Swm7_Analyzer' ) ) {
 			$analyzer = \sitewatchman\swm7\Swm7_Analyzer::get_instance();
 
-			$max_requests  = isset( $val['waf_max_requests'] ) ? intval( $val['waf_max_requests'] ) : 5;
+			$max_requests  = isset( $val['waf_max_requests'] ) ? intval( $val['waf_max_requests'] ) : 20;
 			$interval_sec  = isset( $val['waf_interval_sec'] ) ? intval( $val['waf_interval_sec'] ) : 2;
 			$block_message = isset( $val['block_message'] ) ? $val['block_message'] : 'Access Denied';
 
@@ -451,7 +451,7 @@ class Swm7_Core {
 			if ( $analyzer->swm7_check_payload() ) {
 				$is_attack   = true;
 				$attack_type = 'Payload attack';
-			} elseif ( $analyzer->swm7_check_flood() ) {
+			} elseif ( $analyzer->swm7_check_flood( $max_requests ) ) {
 				$is_attack   = true;
 				$attack_type = 'Flood attack';
 			}
@@ -836,11 +836,11 @@ class Swm7_Core {
 			// -----------------------------------------------------------------
 
 			// SCENARIO B: CLASSIC SINGLE BAN.
-			$max_requests  = isset( $val['waf_max_requests'] ) ? intval( $val['waf_max_requests'] ) : 5;
-			$interval_sec  = isset( $val['waf_interval_sec'] ) ? intval( $val['waf_interval_sec'] ) : 2;
-			$block_message = isset( $val['block_message'] ) ? $val['block_message'] : 'Access Denied';
+			$bf_max_attempts = isset( $val['waf_bf_max_attempts'] ) ? intval( $val['waf_bf_max_attempts'] ) : 5;
+			$interval_sec    = isset( $val['waf_interval_sec'] ) ? intval( $val['waf_interval_sec'] ) : 2;
+			$block_message   = isset( $val['block_message'] ) ? $val['block_message'] : 'Access Denied';
 
-			$analyzer->swm7_configure( $max_requests, $interval_sec, $block_message, $this->user_ip );
+			$analyzer->swm7_configure( $bf_max_attempts, $interval_sec, $block_message, $this->user_ip );
 
 			if ( $analyzer->swm7_check_brute_force() ) {
 				$summary     = $analyzer->get_summary();
@@ -1200,7 +1200,7 @@ class Swm7_Core {
 	 * Renders a CSS Grid compact layout displaying active runtime options in a meta box view.
 	 *
 	 * Pulls configuration properties from the settings engine, formats state flags
-	 * (WAF execution limits, protection states, tracking durations, keys), and outputs
+	 * (WAF flood/brute-force limits, protection states, tracking durations, keys), and outputs
 	 * a structured responsive grid view with inline overflow boundaries for presentation.
 	 *
 	 * @since 1.0.0
@@ -1216,7 +1216,8 @@ class Swm7_Core {
 				'php_eval_security'     => '',
 				'whois_service'         => 'none',
 				'attack_analyzer'       => false,
-				'waf_max_requests'      => 5,
+				'waf_max_requests'      => 20,
+				'waf_bf_max_attempts'   => 5,
 				'waf_interval_sec'      => 2,
 				'visit_sound_signal'    => false,
 				'enable_gps_tracking'   => false,
@@ -1227,9 +1228,13 @@ class Swm7_Core {
 		);
 
 		// 2. We format the values for a neat display in the table.
-		$analyzer_status  = ! empty( $settings['attack_analyzer'] ) ? 'Enabled' : 'Disabled';
-		$waf_max_requests = isset( $settings['waf_max_requests'] ) ? intval( $settings['waf_max_requests'] ) : 5;
-		$waf_interval_sec = isset( $settings['waf_interval_sec'] ) ? intval( $settings['waf_interval_sec'] ) : 2;
+		$analyzer_status     = ! empty( $settings['attack_analyzer'] ) ? 'Enabled' : 'Disabled';
+		$waf_max_requests    = isset( $settings['waf_max_requests'] ) ? intval( $settings['waf_max_requests'] ) : 20;
+		$waf_bf_max_attempts = isset( $settings['waf_bf_max_attempts'] ) ? intval( $settings['waf_bf_max_attempts'] ) : 5;
+		$waf_interval_sec    = isset( $settings['waf_interval_sec'] ) ? intval( $settings['waf_interval_sec'] ) : 2;
+
+		$flood_limit_text = $waf_max_requests . ' req/min';
+		$bf_limit_text    = $waf_bf_max_attempts . ' / ' . $waf_interval_sec . ' sec';
 
 		// New WAF status lines.
 		$anti_enum_status      = ! empty( $settings['enable_anti_enum'] ) ? 'Enabled' : 'Disabled';
@@ -1283,13 +1288,13 @@ class Swm7_Core {
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Header Anomaly</div>';
 		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $header_anomaly_status ) . '</div>';
 
-		// Line 5: Max Requests Limit.
-		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Requests Limit(max)</div>';
-		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $waf_max_requests ) . '</div>';
+		// Line 5: Flood Limit (Page Views).
+		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Flood Limit</div>';
+		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $flood_limit_text ) . '</div>';
 
-		// Line 6: Time Interval.
-		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Time Interval(sec)</div>';
-		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $waf_interval_sec ) . '</div>';
+		// Line 6: Brute-Force Limit (Login).
+		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Brute-Force Limit</div>';
+		echo '<div style="' . esc_attr( $cell_style ) . ' font-weight: bold; color: #2271b1;">' . esc_html( $bf_limit_text ) . '</div>';
 
 		// Line 7: Log Duration.
 		echo '<div style="' . esc_attr( $cell_style ) . ' color: #555;">Log Duration</div>';
@@ -1998,13 +2003,14 @@ class Swm7_Core {
 		$settings = get_option(
 			'swm7_main_settings',
 			array(
-				'log_duration'       => 120,
-				'whois_service'      => 'none',
-				'attack_analyzer'    => false,
-				'waf_max_requests'   => 5,
-				'waf_interval_sec'   => 2,
-				'php_eval_security'  => '',
-				'visit_sound_signal' => false,
+				'log_duration'        => 120,
+				'whois_service'       => 'none',
+				'attack_analyzer'     => false,
+				'waf_max_requests'    => 20,
+				'waf_bf_max_attempts' => 5,
+				'waf_interval_sec'    => 2,
+				'php_eval_security'   => '',
+				'visit_sound_signal'  => false,
 			)
 		);
 		?>
@@ -2166,25 +2172,36 @@ class Swm7_Core {
 								</td>
 							</tr>
 
-							<!-- Maximum requests (Behavioral analysis) -->
+							<!-- Flood Limit (Page Views per Minute) -->
 							<tr>
 								<th scope="row">
-									<label class="settings_labels" for="waf_max_requests"><?php echo esc_html( 'Max Requests Limit' ); ?></label>
+									<label class="settings_labels" for="waf_max_requests"><?php echo esc_html( 'Flood Limit (req/min)' ); ?></label>
 								</th>
 								<td>
-									<input id="waf_max_requests" name="swm7_main_settings[waf_max_requests]" type="number" min="1" max="500" step="1" class="small-text" value="<?php echo esc_attr( $settings['waf_max_requests'] ?? 5 ); ?>">
-									<span class="description"><?php echo esc_html( 'The maximum number of requests a user or bot can make within the time interval.' ); ?></span>
+									<input id="waf_max_requests" name="swm7_main_settings[waf_max_requests]" type="number" min="1" max="500" step="1" class="small-text" value="<?php echo esc_attr( $settings['waf_max_requests'] ?? 20 ); ?>">
+									<span class="description"><?php echo esc_html( 'Page flood protection: maximum number of page views per 60 seconds allowed for a guest visitor.' ); ?></span>
 								</td>
 							</tr>
 
-							<!-- Time interval in seconds -->
+							<!-- Brute-Force Attempts Limit -->
 							<tr>
 								<th scope="row">
-									<label class="settings_labels" for="waf_interval_sec"><?php echo esc_html( 'Time Interval (seconds)' ); ?></label>
+									<label class="settings_labels" for="waf_bf_max_attempts"><?php echo esc_html( 'Brute-Force Limit (attempts)' ); ?></label>
+								</th>
+								<td>
+									<input id="waf_bf_max_attempts" name="swm7_main_settings[waf_bf_max_attempts]" type="number" min="1" max="100" step="1" class="small-text" value="<?php echo esc_attr( $settings['waf_bf_max_attempts'] ?? 5 ); ?>">
+									<span class="description"><?php echo esc_html( 'Login protection: maximum failed login attempts from a single IP before banning.' ); ?></span>
+								</td>
+							</tr>
+
+							<!-- Brute-Force Time Window -->
+							<tr>
+								<th scope="row">
+									<label class="settings_labels" for="waf_interval_sec"><?php echo esc_html( 'Brute-Force Window (sec)' ); ?></label>
 								</th>
 								<td>
 									<input id="waf_interval_sec" name="swm7_main_settings[waf_interval_sec]" type="number" min="1" max="60" step="1" class="small-text" value="<?php echo esc_attr( $settings['waf_interval_sec'] ?? 2 ); ?>">
-									<span class="description"><?php echo esc_html( 'The window of time (in seconds) used to calculate the requests frequency.' ); ?></span>
+									<span class="description"><?php echo esc_html( 'Login protection: time window (in seconds) used to count failed login attempts.' ); ?></span>
 								</td>
 							</tr>
 							<tr>
@@ -2398,7 +2415,8 @@ class Swm7_Core {
 				'default'           => array(
 					'log_duration'          => 120,
 					'attack_analyzer'       => false,
-					'waf_max_requests'      => 5,
+					'waf_max_requests'      => 20,
+					'waf_bf_max_attempts'   => 5,
 					'waf_interval_sec'      => 2,
 					'enable_anti_enum'      => false,
 					'enable_code_injection' => false,
@@ -2415,7 +2433,7 @@ class Swm7_Core {
 	 * Validates, filters, and sanitizes raw input configuration parameters before database storage.
 	 *
 	 * Processes the submitted form dataset by casting checkbox states to booleans, enforcing strict
-	 * boundary thresholds on numeric values (log lifespan, request frequency ceilings, intervals),
+	 * boundary thresholds on numeric values (log lifespan, flood rate ceilings, brute-force limits, intervals),
 	 * matching routing parameters against a strict whitelist of services, and cleaning security key tokens.
 	 *
 	 * @since 1.0.0
@@ -2457,7 +2475,21 @@ class Swm7_Core {
 
 			$output['waf_max_requests'] = $waf_max_requests;
 		} else {
-			$output['waf_max_requests'] = 5;
+			$output['waf_max_requests'] = 20;
+		}
+
+		if ( isset( $input['waf_bf_max_attempts'] ) ) {
+			$waf_bf_max_attempts = intval( $input['waf_bf_max_attempts'] );
+
+			if ( $waf_bf_max_attempts < 1 ) {
+				$waf_bf_max_attempts = 1;
+			} elseif ( $waf_bf_max_attempts > 100 ) {
+				$waf_bf_max_attempts = 100;
+			}
+
+			$output['waf_bf_max_attempts'] = $waf_bf_max_attempts;
+		} else {
+			$output['waf_bf_max_attempts'] = 5;
 		}
 
 		if ( isset( $input['waf_interval_sec'] ) ) {

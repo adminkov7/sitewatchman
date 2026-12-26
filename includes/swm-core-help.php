@@ -137,7 +137,7 @@ function swm7_register_core_help_tabs( $screen ) {
 		)
 	);
 
-	// Tab 7: Chapter 6 (NEW).
+	// Tab 7: Chapter 6.
 	$screen->add_help_tab(
 		array(
 			'id'      => 'swm7_core_ch6',
@@ -174,9 +174,14 @@ function swm7_register_core_help_tabs( $screen ) {
 							<td><code>Malicious Scanner Request</code></td>
 						</tr>
 						<tr>
+							<td><strong>HTTP Header Anomaly</strong></td>
+							<td>Detects headless scrapers and spoofed browser User-Agents missing mandatory <code>Accept-Language</code> headers or using raw wildcard <code>*/*</code> profiles, while exempting verified crawlers and same-origin AJAX/Fetch subrequests.</td>
+							<td><code>HTTP Header Anomaly Protection</code></td>
+						</tr>
+						<tr>
 							<td><strong>Flood / Rate Limit</strong></td>
-							<td>Monitors request speed caps within specified temporal sliding frames. Dynamically reduces automated scraper throughput parameters down by 50%.</td>
-							<td><code>Request rate limit exceeded</code></td>
+							<td>Enforces a 60-second sliding-window page view limit for guest visitors (default: <code>20 req/min</code>) and a <code>30 req/min</code> cap for soft-verified bots (grouped by <code>/64</code> on IPv6), while exempting logged-in users and verified search engines.</td>
+							<td><code>Flood / Rapid Request Rate Limit</code></td>
 						</tr>
 					</tbody>
 				</table>',

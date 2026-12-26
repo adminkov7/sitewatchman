@@ -372,17 +372,39 @@ class Swm7_Analyzer {
 	/**
 	 * Check request rate against sliding-window flood thresholds.
 	 *
+	 * Exempts logged-in users, system/AJAX/REST endpoints, and browser favicon probes.
 	 * Applies a dedicated 30 req/60s bucket for soft-verified preview/uptime bots
 	 * and enforces the configured per-minute threshold (grouped by /64 on IPv6)
 	 * for unverified visitors.
 	 *
 	 * @since 1.1.0
-	 * @param int $max_requests Maximum allowed requests per 60-second window.
+	 * @param int $max_requests Maximum allowed requests per 60-second window. Default 20.
 	 * @return bool True if rate limit is exceeded, false otherwise.
 	 */
-	public function swm7_check_flood( int $max_requests = 5 ): bool {
+	public function swm7_check_flood( int $max_requests = 20 ): bool {
+		// 1. Exempt WP-CLI and local/server loopback requests.
 		if ( ( defined( 'WP_CLI' ) && WP_CLI ) || $this->swm7_is_local( $this->target_ip ) ) {
 			return false;
+		}
+
+		// 2. Exempt logged-in users.
+		if ( function_exists( 'is_user_logged_in' ) && is_user_logged_in() ) {
+			return false;
+		}
+
+		// 3. Exempt service and background requests to prevent false positives on single page loads.
+		$request_uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+		$exempt_paths = array(
+			'/favicon.ico',
+			'/wp-cron.php',
+			'/admin-ajax.php',
+			'/wp-json/',
+		);
+
+		foreach ( $exempt_paths as $path ) {
+			if ( false !== stripos( $request_uri, $path ) ) {
+				return false;
+			}
 		}
 
 		$bot_status = $this->swm7_get_bot_status();
