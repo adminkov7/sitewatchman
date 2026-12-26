@@ -44,9 +44,10 @@ function swm7_register_core_help_tabs( $screen ) {
 				<p>Features include:</p>
 				<ul>
 					<li>Advanced control of site visits and user actions.</li>
+					<li>Real-time WAF protection against exploits, flood, brute-force attacks, and Geo-Spoofing / VPN masking.</li>
 					<li>File editor for key system files (<code>index.php, robots.txt, .htaccess, wp-config.php</code>).</li>
 					<li>Comprehensive management of WordPress wp-cron tasks.</li>
-					<li>Geolocation and detailed traffic statistics.</li>,
+					<li>Geolocation and detailed traffic statistics.</li>
 				</ul>',
 		)
 	);
@@ -182,6 +183,16 @@ function swm7_register_core_help_tabs( $screen ) {
 							<td><strong>Flood / Rate Limit</strong></td>
 							<td>Enforces a 60-second sliding-window page view limit for guest visitors (default: <code>20 req/min</code>) and a <code>30 req/min</code> cap for soft-verified bots (grouped by <code>/64</code> on IPv6), while exempting logged-in users and verified search engines.</td>
 							<td><code>Flood / Rapid Request Rate Limit</code></td>
+						</tr>
+						<tr>
+							<td><strong>Brute-Force Limit</strong></td>
+							<td>Tracks single-source failed authentication velocity (default: <code>5 attempts / 2 sec</code>) and monitors distributed botnet credential stuffing (<code>5+ unique IPs</code> failing within 10 minutes), dynamically triggering a global 1-hour anti-bot CAPTCHA lock.</td>
+							<td><code>Brute-Force &amp; Botnet Pool Defense</code></td>
+						</tr>
+						<tr>
+							<td><strong>Geo-Spoofing / VPN</strong></td>
+							<td>Calculates the great-circle distance (Haversine formula) between provider GeoIP coordinates and hardware browser GPS data, flagging anomalies when spatial deviation exceeds <code>150 km</code>.</td>
+							<td><code>Geo-Spoofing / VPN detected</code></td>
 						</tr>
 					</tbody>
 				</table>',

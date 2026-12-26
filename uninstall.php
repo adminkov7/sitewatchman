@@ -18,6 +18,8 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 
 global $wpdb;
 
+delete_option( 'swm7_main_settings' );
+
 // Delete table wp_swm7_visitors.
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}swm7_visitors" ); // phpcs:ignore WordPress.DB
 
