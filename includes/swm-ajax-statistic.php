@@ -33,12 +33,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @return array<string, string> Structured client environment matrix mapping browser names, platform types, and device forms.
  */
 function swm7_parse_user_agent( $user_agent ) {
-	$browser  = 'unknown';
-	$platform = 'unknown';
-	$device   = 'unknown';
-
-	if ( ! $user_agent ) {
-		return $empty;
+	if ( empty( $user_agent ) ) {
+		return array();
 	}
 
 	$browser_info = new Swm7_Browser();
@@ -48,39 +44,62 @@ function swm7_parse_user_agent( $user_agent ) {
 
 	if ( $browser_info->swm7_is_robot() ) {
 		return array( 'browser' => $browser );
-	} else {
-		$platform = $browser_info->swm7_get_platform();
-		if ( $browser_info->swm7_is_mobile() ) {
-			$device = 'mobile';
-		} else {
-			$device = 'desktop';
-		}
-		return array(
-			'browser'  => $browser,
-			'platform' => $platform,
-			'device'   => $device,
-		);
 	}
+
+	$platform = $browser_info->swm7_get_platform();
+	$device   = $browser_info->swm7_is_mobile() ? 'mobile' : 'desktop';
+
+	return array(
+		'browser'  => $browser,
+		'platform' => $platform,
+		'device'   => $device,
+	);
+}
+
+/**
+ * Extracts and normalizes level 1 filtering parameters from the global $_REQUEST scope.
+ *
+ * @since 1.0.0
+ * @see sanitize_key
+ * @see sanitize_text_field
+ *
+ * @return array<string, string> Normalized filter parameters map.
+ */
+function swm7_get_normalized_stat_filters() {
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$role = isset( $_REQUEST['filter_level1_role'] ) ? sanitize_key( wp_unslash( $_REQUEST['filter_level1_role'] ) ) : '';
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$time = isset( $_REQUEST['filter_level1_time'] ) ? sanitize_key( wp_unslash( $_REQUEST['filter_level1_time'] ) ) : '';
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$country = isset( $_REQUEST['filter_level1_country'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_level1_country'] ) ) : '';
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$search = isset( $_REQUEST['filter_level1_search'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_level1_search'] ) ) : '';
+
+	return array(
+		'role'    => ( 'all roles' === strtolower( $role ) ) ? '' : $role,
+		'time'    => ( 'all months' === strtolower( $time ) ) ? '' : $time,
+		'country' => ( 'all countries' === strtolower( $country ) ) ? '' : $country,
+		'search'  => $search,
+	);
 }
 
 /**
  * Compiles and aggregates filtered client environment datasets to feed graphical analytics matrices.
  *
- * Enforces cryptographic anti-CSRF token validation routines, evaluates transient memory caches to eliminate duplicate
+ * Enforces cryptographic anti-CSRF token validation routines, evaluates object caches to eliminate duplicate
  * database query overhead, extracts active multi-level filtering variables from the global request scope, and constructs
- * optimized SQL preparation blocks. Dynamically switches database targets based on temporal parameters and tracking states,
- * extracts raw browser log buffers, dispatches them for user-agent parsing, and maps aggregated value frequencies
- * cross-referenced by specific reporting categories.
+ * optimized SQL preparation blocks. Excludes malformed WHOIS records, extracts raw browser log buffers, dispatches
+ * them for user-agent parsing, and maps aggregated value frequencies cross-referenced by specific reporting categories.
  *
  * @since 1.0.0
  * @see wp_verify_nonce
- * @see sanitize_key
  * @see sanitize_text_field
  * @see wp_cache_get
  * @see wp_cache_set
  * @see \wpdb::esc_like()
  * @see \wpdb::prepare()
  * @see \wpdb::get_results()
+ * @see swm7_get_normalized_stat_filters
  * @see swm7_parse_user_agent
  *
  * @param array|null $where_level1 Optional. Legacy structural query filter parameters map.
@@ -95,141 +114,67 @@ function swm7_create_graph_stat( $where_level1, $where ) {
 	}
 
 	$graph_type = isset( $_POST['graph_type'] ) ? sanitize_text_field( wp_unslash( $_POST['graph_type'] ) ) : '';
+	$filters    = swm7_get_normalized_stat_filters();
 
-	$current_year = gmdate( 'Y' );
-
-	$cache_key   = 'swm7_analytics_';
+	$cache_key   = 'swm7_graph_' . md5( wp_json_encode( array( $where, $filters ) ) );
 	$cache_group = 'swm7_stats';
 	$records     = wp_cache_get( $cache_key, $cache_group );
 
 	if ( false === $records ) {
-		// 1. Read filtering parameters from $_REQUEST.
-		$_req_role    = isset( $_REQUEST['filter_level1_role'] ) ? sanitize_key( wp_unslash( $_REQUEST['filter_level1_role'] ) ) : '';
-		$_req_time    = isset( $_REQUEST['filter_level1_time'] ) ? sanitize_key( wp_unslash( $_REQUEST['filter_level1_time'] ) ) : '';
-		$_req_country = isset( $_REQUEST['filter_level1_country'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_level1_country'] ) ) : '';
-		$_req_search  = isset( $_REQUEST['filter_level1_search'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_level1_search'] ) ) : '';
+		$where_clauses = array(
+			'user_ip IS NOT NULL',
+			"user_ip != ''",
+			'user_ip LIKE %s',
+			'user_ip NOT LIKE %s',
+		);
+		$prepare_args  = array(
+			'%<br>%',
+			'%<span%',
+		);
 
-		if ( 'all roles' === strtolower( $_req_role ) ) {
-			$_req_role = '';
-		}
-		if ( 'all months' === strtolower( $_req_time ) ) {
-			$_req_time = '';
-		}
-		if ( 'all countries' === strtolower( $_req_country ) ) {
-			$_req_country = '';
-		}
-
-		// 2. Assign variables for level 1 placeholders.
-		$arg_role    = ! empty( $_req_role ) ? $_req_role : '%';
-		$arg_country = ! empty( $_req_country ) ? '%<br>' . $wpdb->esc_like( $_req_country ) . '<br>%' : '%';
-
-		$search_wildcard = ! empty( $_req_search ) ? '%' . $wpdb->esc_like( $_req_search ) . '%' : '%';
-		$arg_search1     = $search_wildcard;
-		$arg_search2     = $search_wildcard;
-
-		// We separate the logic based on whether the date is being filtered.
-		$is_time_filtered = ( ! empty( $_req_time ) && strlen( $_req_time ) >= 6 );
-
-		if ( $is_time_filtered ) {
-			$arg_year  = absint( substr( $_req_time, 0, 4 ) );
-			$arg_month = absint( substr( $_req_time, -2 ) );
-
-			// 3. We execute requests for the date filter (passing all 7 parameters as a list).
-			if ( 'visits' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE user_role LIKE %s AND YEAR(time_visit) = %d AND MONTH(time_visit) = %d AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s) AND status LIKE %s",
-						$arg_role,
-						$arg_year,
-						$arg_month,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						'%'
-					),
-					ARRAY_A
-				);
-			} elseif ( 'black_list' === $where ) {
-				// There are 6 placeholders in the blacklist, as the status is not checked at the end.
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE user_role LIKE %s AND YEAR(time_visit) = %d AND MONTH(time_visit) = %d AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s) AND black_list IS NOT NULL AND black_list <> ''",
-						$arg_role,
-						$arg_year,
-						$arg_month,
-						$arg_country,
-						$arg_search1,
-						$arg_search2
-					),
-					ARRAY_A
-				);
-			} else {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE user_role LIKE %s AND YEAR(time_visit) = %d AND MONTH(time_visit) = %d AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s) AND status LIKE %s",
-						$arg_role,
-						$arg_year,
-						$arg_month,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$where
-					),
-					ARRAY_A
-				);
-			}
-		} else {
-			// 4. Executing queries for the filter without a date (using `LIKE %s` instead of `YEAR`/`MONTH`).
-			$arg_time_wildcard = '%';
-
-			if ( 'visits' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE user_role LIKE %s AND time_visit LIKE %s AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s) AND status LIKE %s",
-						$arg_role,
-						$arg_time_wildcard,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						'%'
-					),
-					ARRAY_A
-				);
-			} elseif ( 'black_list' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE user_role LIKE %s AND time_visit LIKE %s AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s) AND black_list IS NOT NULL AND black_list <> ''",
-						$arg_role,
-						$arg_time_wildcard,
-						$arg_country,
-						$arg_search1,
-						$arg_search2
-					),
-					ARRAY_A
-				);
-			} else {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE user_role LIKE %s AND time_visit LIKE %s AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s) AND status LIKE %s",
-						$arg_role,
-						$arg_time_wildcard,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$where
-					),
-					ARRAY_A
-				);
-			}
+		if ( ! empty( $filters['role'] ) ) {
+			$where_clauses[] = 'user_role = %s';
+			$prepare_args[]  = $filters['role'];
 		}
 
-		wp_cache_set( $cache_key, $records, 'swm7_visitors_group' );
+		if ( ! empty( $filters['country'] ) ) {
+			$where_clauses[] = 'user_ip LIKE %s';
+			$prepare_args[]  = '%<br>' . $wpdb->esc_like( $filters['country'] ) . '<br>%';
+		}
+
+		if ( ! empty( $filters['search'] ) ) {
+			$search_wildcard = '%' . $wpdb->esc_like( $filters['search'] ) . '%';
+			$where_clauses[] = '(user_login LIKE %s OR user_ip LIKE %s)';
+			$prepare_args[]  = $search_wildcard;
+			$prepare_args[]  = $search_wildcard;
+		}
+
+		if ( ! empty( $filters['time'] ) && strlen( $filters['time'] ) >= 6 ) {
+			$where_clauses[] = 'YEAR(time_visit) = %d AND MONTH(time_visit) = %d';
+			$prepare_args[]  = absint( substr( $filters['time'], 0, 4 ) );
+			$prepare_args[]  = absint( substr( $filters['time'], -2 ) );
+		}
+
+		if ( 'black_list' === $where ) {
+			$where_clauses[] = "black_list IS NOT NULL AND black_list <> ''";
+		} elseif ( 'visits' !== $where ) {
+			$where_clauses[] = 'status = %s';
+			$prepare_args[]  = $where;
+		}
+
+		$where_sql = implode( ' AND ', $where_clauses );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		$records = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT info FROM {$wpdb->prefix}swm7_visitors WHERE {$where_sql}",
+				$prepare_args
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+
+		wp_cache_set( $cache_key, $records, $cache_group, MINUTE_IN_SECONDS );
 	}
 
 	if ( empty( $records ) ) {
@@ -241,41 +186,17 @@ function swm7_create_graph_stat( $where_level1, $where ) {
 		$part = array_shift( $part );
 		$part = stripcslashes( $part );
 
-		if ( ! strpos( $part, 'null' ) ) {
+		if ( false === strpos( $part, 'null' ) ) {
 			$result = swm7_parse_user_agent( $part );
 
-			switch ( $graph_type ) {
-				case 'browser':
-					if ( isset( $result['browser'] ) ) {
-						$data_graph['browser'][] = $result['browser'];
-					}
-					break;
-				case 'device':
-					if ( isset( $result['device'] ) ) {
-						$data_graph['device'][] = $result['device'];
-					}
-					break;
-				case 'platform':
-					if ( isset( $result['platform'] ) ) {
-						$data_graph['platform'][] = $result['platform'];
-					}
-					break;
+			if ( isset( $result[ $graph_type ] ) ) {
+				$data_graph[ $graph_type ][] = $result[ $graph_type ];
 			}
 		}
 	}
 
-	if ( ! empty( $data_graph ) ) {
-		switch ( $graph_type ) {
-			case 'browser':
-				$data_graph['browser'] = array_count_values( ( $data_graph['browser'] ) );
-				break;
-			case 'device':
-				$data_graph['device'] = array_count_values( ( $data_graph['device'] ) );
-				break;
-			case 'platform':
-				$data_graph['platform'] = array_count_values( ( $data_graph['platform'] ) );
-				break;
-		}
+	if ( ! empty( $data_graph[ $graph_type ] ) ) {
+		$data_graph[ $graph_type ] = array_count_values( $data_graph[ $graph_type ] );
 	}
 
 	return $data_graph;
@@ -287,17 +208,16 @@ function swm7_create_graph_stat( $where_level1, $where ) {
  * Enforces cryptographic anti-CSRF nonce validation arrays, interrogates the persistent cache layer to optimize query overhead,
  * extracts active multi-level sorting vectors from global requests, and constructs complex relational SQL selection queries.
  * Performs cross-tabulation via conditional summation arrays (`SUM(IF())`) to aggregate chronological connection metrics,
- * maps data rows cleanly into individual international country codes, and caches the multi-dimensional dataset results.
+ * maps data rows cleanly into validated international two-letter country codes, and caches the multi-dimensional dataset results.
  *
  * @since 1.0.0
  * @see wp_verify_nonce
- * @see sanitize_key
- * @see sanitize_text_field
  * @see wp_cache_get
  * @see wp_cache_set
  * @see \wpdb::esc_like()
  * @see \wpdb::prepare()
  * @see \wpdb::get_results()
+ * @see swm7_get_normalized_stat_filters
  *
  * @param array|string|null $where_level1 Optional. Structural query parameters map.
  * @param string            $where        The active security state evaluation category (e.g., 'visits', 'success', 'failed', 'robot', 'black_list').
@@ -311,248 +231,85 @@ function swm7_create_table_stat( $where_level1, $where ) {
 	}
 
 	$current_year = gmdate( 'Y' );
+	$filters      = swm7_get_normalized_stat_filters();
 
-	$cache_key   = 'swm7_analytics_';
+	$cache_key   = 'swm7_table_' . md5( wp_json_encode( array( $where, $current_year, $filters ) ) );
 	$cache_group = 'swm7_stats';
 	$records     = wp_cache_get( $cache_key, $cache_group );
 
 	if ( false === $records ) {
-		// 1. Считываем параметры фильтрации из универсального массива $_REQUEST.
-		$req_role    = isset( $_REQUEST['filter_level1_role'] ) ? sanitize_key( wp_unslash( $_REQUEST['filter_level1_role'] ) ) : '';
-		$req_time    = isset( $_REQUEST['filter_level1_time'] ) ? sanitize_key( wp_unslash( $_REQUEST['filter_level1_time'] ) ) : '';
-		$req_country = isset( $_REQUEST['filter_level1_country'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_level1_country'] ) ) : '';
-		$req_search  = isset( $_REQUEST['filter_level1_search'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_level1_search'] ) ) : '';
+		$where_clauses = array(
+			'user_ip IS NOT NULL',
+			"user_ip != ''",
+			'user_ip LIKE %s',
+			'user_ip NOT LIKE %s',
+			"DATE_FORMAT(time_visit, '%%Y') = %s",
+		);
+		$prepare_args  = array(
+			'%<br>%',
+			'%<span%',
+			$current_year,
+		);
 
-		if ( 'all roles' === strtolower( $req_role ) ) {
-			$req_role = '';
+		if ( ! empty( $filters['role'] ) ) {
+			$where_clauses[] = 'user_role = %s';
+			$prepare_args[]  = $filters['role'];
 		}
-		if ( 'all months' === strtolower( $req_time ) ) {
-			$req_time = '';
+
+		if ( ! empty( $filters['country'] ) ) {
+			$where_clauses[] = 'user_ip LIKE %s';
+			$prepare_args[]  = '%<br>' . $wpdb->esc_like( $filters['country'] ) . '<br>%';
 		}
-		if ( 'all countries' === strtolower( $req_country ) ) {
-			$req_country = '';
+
+		if ( ! empty( $filters['search'] ) ) {
+			$search_wildcard = '%' . $wpdb->esc_like( $filters['search'] ) . '%';
+			$where_clauses[] = '(user_login LIKE %s OR user_ip LIKE %s)';
+			$prepare_args[]  = $search_wildcard;
+			$prepare_args[]  = $search_wildcard;
 		}
 
-		// 2. We assign variables for the first-level placeholders.
-		$arg_role    = ! empty( $req_role ) ? $req_role : '%';
-		$arg_country = ! empty( $req_country ) ? '%<br>' . $wpdb->esc_like( $req_country ) . '<br>%' : '%';
-
-		$search_wildcard = ! empty( $req_search ) ? '%' . $wpdb->esc_like( $req_search ) . '%' : '%';
-		$arg_search1     = $search_wildcard;
-		$arg_search2     = $search_wildcard;
-
-		// We check whether the date/month filter is active.
-		$is_time_filtered = ( ! empty( $req_time ) && strlen( $req_time ) >= 6 );
-
-		$arg_ip_wildcard = '%<br>%';
-
-		if ( $is_time_filtered ) {
-			$arg_year  = absint( substr( $req_time, 0, 4 ) );
-			$arg_month = absint( substr( $req_time, -2 ) );
-
-			if ( 'visits' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT
-							SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
-						FROM {$wpdb->prefix}swm7_visitors
-						WHERE user_ip IS NOT NULL AND user_ip != '' AND user_ip LIKE %s
-						  AND user_role LIKE %s AND YEAR(time_visit) = %d AND MONTH(time_visit) = %d AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s)
-						  AND DATE_FORMAT(time_visit, '%%Y') = %s GROUP BY tbl_country ORDER BY tbl_country ASC",
-						$arg_ip_wildcard,
-						$arg_role,
-						$arg_year,
-						$arg_month,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$current_year
-					),
-					ARRAY_A
-				);
-			} elseif ( 'black_list' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT
-							SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
-						FROM {$wpdb->prefix}swm7_visitors
-						WHERE user_ip IS NOT NULL AND user_ip != '' AND user_ip LIKE %s
-						  AND user_role LIKE %s AND YEAR(time_visit) = %d AND MONTH(time_visit) = %d AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s)
-						  AND black_list IS NOT NULL AND black_list <> '' AND DATE_FORMAT(time_visit, '%%Y') = %s GROUP BY tbl_country ORDER BY tbl_country ASC",
-						$arg_ip_wildcard,
-						$arg_role,
-						$arg_year,
-						$arg_month,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$current_year
-					),
-					ARRAY_A
-				);
-			} else {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT
-							SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
-						FROM {$wpdb->prefix}swm7_visitors
-						WHERE user_ip IS NOT NULL AND user_ip != '' AND user_ip LIKE %s
-						  AND user_role LIKE %s AND YEAR(time_visit) = %d AND MONTH(time_visit) = %d AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s)
-						  AND status LIKE %s AND DATE_FORMAT(time_visit, '%%Y') = %s GROUP BY tbl_country ORDER BY tbl_country ASC",
-						$arg_ip_wildcard,
-						$arg_role,
-						$arg_year,
-						$arg_month,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$where,
-						$current_year
-					),
-					ARRAY_A
-				);
-			}
-		} else {
-			$arg_time_wildcard = '%';
-
-			if ( 'visits' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT
-							SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
-						FROM {$wpdb->prefix}swm7_visitors
-						WHERE user_ip IS NOT NULL AND user_ip != '' AND user_ip LIKE %s
-						  AND user_role LIKE %s AND time_visit LIKE %s AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s)
-						  AND DATE_FORMAT(time_visit, '%%Y') = %s GROUP BY tbl_country ORDER BY tbl_country ASC",
-						$arg_ip_wildcard,
-						$arg_role,
-						$arg_time_wildcard,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$current_year
-					),
-					ARRAY_A
-				);
-			} elseif ( 'black_list' === $where ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT
-							SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
-						FROM {$wpdb->prefix}swm7_visitors
-						WHERE user_ip IS NOT NULL AND user_ip != '' AND user_ip LIKE %s
-						  AND user_role LIKE %s AND time_visit LIKE %s AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s)
-						  AND black_list IS NOT NULL AND black_list <> '' AND DATE_FORMAT(time_visit, '%%Y') = %s GROUP BY tbl_country ORDER BY tbl_country ASC",
-						$arg_ip_wildcard,
-						$arg_role,
-						$arg_time_wildcard,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$current_year
-					),
-					ARRAY_A
-				);
-			} else {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$records = $wpdb->get_results(
-					$wpdb->prepare(
-						"SELECT
-							SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
-							SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
-						FROM {$wpdb->prefix}swm7_visitors
-						WHERE user_ip IS NOT NULL AND user_ip != '' AND user_ip LIKE %s
-						  AND user_role LIKE %s AND time_visit LIKE %s AND user_ip LIKE %s AND (user_login LIKE %s OR user_ip LIKE %s)
-						  AND status LIKE %s AND DATE_FORMAT(time_visit, '%%Y') = %s GROUP BY tbl_country ORDER BY tbl_country ASC",
-						$arg_ip_wildcard,
-						$arg_role,
-						$arg_time_wildcard,
-						$arg_country,
-						$arg_search1,
-						$arg_search2,
-						$where,
-						$current_year
-					),
-					ARRAY_A
-				);
-			}
+		if ( ! empty( $filters['time'] ) && strlen( $filters['time'] ) >= 6 ) {
+			$where_clauses[] = 'YEAR(time_visit) = %d AND MONTH(time_visit) = %d';
+			$prepare_args[]  = absint( substr( $filters['time'], 0, 4 ) );
+			$prepare_args[]  = absint( substr( $filters['time'], -2 ) );
 		}
+
+		if ( 'black_list' === $where ) {
+			$where_clauses[] = "black_list IS NOT NULL AND black_list <> ''";
+		} elseif ( 'visits' !== $where ) {
+			$where_clauses[] = 'status = %s';
+			$prepare_args[]  = $where;
+		}
+
+		$where_sql = implode( ' AND ', $where_clauses );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+		$records = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT
+					SUBSTRING_INDEX(SUBSTRING_INDEX(user_ip, '<br>', 2), '<br>', -1) AS tbl_country,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '01', 1, 0)) AS `jan`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '02', 1, 0)) AS `feb`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '03', 1, 0)) AS `mar`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '04', 1, 0)) AS `apr`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '05', 1, 0)) AS `may`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '06', 1, 0)) AS `jun`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '07', 1, 0)) AS `jul`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '08', 1, 0)) AS `aug`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '09', 1, 0)) AS `sep`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '10', 1, 0)) AS `oct`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '11', 1, 0)) AS `nov`,
+					SUM(IF(DATE_FORMAT(time_visit, '%%m') = '12', 1, 0)) AS `dec`
+				FROM {$wpdb->prefix}swm7_visitors
+				WHERE {$where_sql}
+				GROUP BY tbl_country
+				HAVING tbl_country REGEXP '^[A-Z]{2}$'
+				ORDER BY tbl_country ASC",
+				$prepare_args
+			),
+			ARRAY_A
+		);
+		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
 
 		wp_cache_set( $cache_key, $records, $cache_group, MINUTE_IN_SECONDS );
 	}
@@ -583,8 +340,6 @@ function swm7_create_table_stat( $where_level1, $where ) {
  * @return void
  */
 function swm7_get_popup_stat_ajax_handler() {
-	global $wpdb;
-
 	if ( ! current_user_can( 'manage_options' ) ) {
 		wp_send_json_error( 'Forbidden', 403 );
 	}
@@ -599,10 +354,10 @@ function swm7_get_popup_stat_ajax_handler() {
 	// Retrieve the first-level filter conditions (filter_role, filter_time, filter_country, swm7_search_query).
 	$filter_level1 = get_option( 'swm7_filter_level1' );
 
-	$_REQUEST['filter_level1_role']    = $filter_level1['filter_level1_role'];
-	$_REQUEST['filter_level1_time']    = $filter_level1['filter_level1_time'];
-	$_REQUEST['filter_level1_country'] = $filter_level1['filter_level1_country'];
-	$_REQUEST['filter_level1_search']  = $filter_level1['filter_level1_search'];
+	$_REQUEST['filter_level1_role']    = isset( $filter_level1['filter_level1_role'] ) ? $filter_level1['filter_level1_role'] : '';
+	$_REQUEST['filter_level1_time']    = isset( $filter_level1['filter_level1_time'] ) ? $filter_level1['filter_level1_time'] : '';
+	$_REQUEST['filter_level1_country'] = isset( $filter_level1['filter_level1_country'] ) ? $filter_level1['filter_level1_country'] : '';
+	$_REQUEST['filter_level1_search']  = isset( $filter_level1['filter_level1_search'] ) ? $filter_level1['filter_level1_search'] : '';
 
 	$where_level1 = swm7_Visitors::swm7_make_where_query();
 
@@ -659,6 +414,11 @@ function swm7_get_popup_stat_ajax_handler() {
 			</thead>
 			<tbody class="tbody_stat">
 				<?php foreach ( $records_table_stat as $record ) : ?>
+					<?php
+					if ( empty( $record['tbl_country'] ) || ! preg_match( '/^[A-Z]{2}$/', $record['tbl_country'] ) ) {
+						continue;
+					}
+					?>
 					<tr>
 						<!-- Display the two-digit country code.-->
 						<td class="stat_td swm-stat-td-wide" style="font-weight: bold;">
